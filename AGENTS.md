@@ -5,3 +5,15 @@
 - 合意した文面を提示し、ユーザーの承認後にGitHubへ登録する。既存ファイルを確認し、検討項目ごとにコミットする。登録後はファイルとCommit SHAを報告する。
 - 未決事項は関連する要件と決める工程を添えて記録する。次のSTEPへはユーザーの指示を待つ。Phase 02への移行にはPhase 01完了の明示承認を要する。
 - 秘密鍵、認証情報、機密情報の登録を禁止する。
+
+## Codexによる実装・検証
+
+- 現在の実装対象はLevel 0（IEEE 802.1X + RADIUS + EAP-TLS）のQEMU仮検証のみ。Level 1以降のMKA、MACsec、Attestation、個別端末間ポリシー、暗号強度拡張は承認なく実装しない。
+- 開始時に README.md、ROADMAP.md、docs/01_requirements/requirements.md、docs/02_system_requirements/requirements.md、docs/design_studies/attestation_timing.md、docs/development/level0_codex_plan.md を読む。RFCリポジトリの段階別開発計画とOSS資料も参照する。矛盾や未承認要求は報告し、勝手に確定しない。
+- 各STEPの設計・試験条件を提示し、承認された範囲だけ実行する。実装と検証はCodexが担当し、設計判断はユーザーが承認する。承認済みSTEP内ではビルド、デバッグ、試験を反復してよい。
+- C言語の統括アプリを基本とし、Supplicant A/Bは同じソースを別設定で実行する。既存OSSは独立プロセスと公開API/IPCで制御。通常操作でCLIを呼ぶ方式や独自暗号・認証実装を採らない。構築・診断CLIは許容。
+- 利用OSSの版、ソースファイル、公開APIの型・引数・戻り値、依存ライブラリ、ビルド設定、採用根拠を固定版で確認する。未確認の機能は推定で保証しない。
+- Linuxの仮想Switchは未認証通信をデータパスで遮断すること。hostapdの認証成功だけでBridge転送が制御されると仮定しない。
+- ホストの既存ネットワーク・OpenSSL・Kernel・サービスを無断変更しない。sudo、パッケージ導入、TAP設定、外部取得、Git push等は必要な範囲と影響を提示し、ユーザー承認と実行環境の権限に従う。秘密情報を取得・表示・登録しない。
+- 試験は実測値のみ報告し、未実施・失敗・制約を明示する。送受信ログ、Switchの実ルール/カウンタ、pcap、RADIUSログを相関させる。秘密鍵、共有秘密、生の機密pcap等はGitに入れない。
+- 作業前に git status を確認し、既存のユーザー変更を保護する。承認済み成果を小さなコミットに分ける。勝手なforce push、履歴改変は禁止。
