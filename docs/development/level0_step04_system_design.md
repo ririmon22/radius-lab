@@ -1,5 +1,7 @@
 # Level 0 STEP 04 — システム基本設計
 
+変更履歴（2026-12-02） — RFC 9190を基本プロファイルとする方針によりTLS 1.3を第一候補に変更。TLS 1.2はユーザー承認後の独立した互換性・切り分け試験に限定する。[TLS 1.3追加調査・試験条件](level0_step03_tls13_profile.md)
+
 状態：レビュー案。STEP 03で承認されたOSS比較を設計の入力とする。環境構築、設定適用、本実装、試験は未実施。本文中の設定値と制御方法は候補。
 
 ## 1. システム概要と目的
@@ -55,7 +57,7 @@ flowchart LR
 |---|---|
 | IEEE 802.1X、RFC 3748 | ポートアクセス制御、EAPOLによるSupplicant–Authenticator間の運搬、EAPの方式選択と結果。 [IEEE 802.1X](https://1.ieee802.org/security/802-1x/) · [RFC 3748](https://www.rfc-editor.org/rfc/rfc3748.html) |
 | RFC 2865、3579、3580 | NASとRADIUS間の要求・応答、EAP-MessageとMessage-Authenticator、802.1XのRADIUS属性の指針。 [RFC 2865](https://www.rfc-editor.org/rfc/rfc2865.html) · [RFC 3579](https://www.rfc-editor.org/rfc/rfc3579.html) · [RFC 3580](https://www.rfc-editor.org/rfc/rfc3580.html) |
-| RFC 5216、9190、5280 | EAP-TLS、TLS 1.3利用時の要件、X.509の証明書・認証パス・失効。TLS 1.2／1.3の採用条件は別途レビュー。 [RFC 5216](https://www.rfc-editor.org/rfc/rfc5216.html) · [RFC 9190](https://www.rfc-editor.org/rfc/rfc9190.html) · [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html) |
+| RFC 5216、9190、5280 | EAP-TLS、TLS 1.3利用時の要件、X.509の証明書・認証パス・失効。TLS 1.3／RFC 9190を第一候補、TLS 1.2／RFC 5216を承認が必要な切り分け用候補とする。 [RFC 5216](https://www.rfc-editor.org/rfc/rfc5216.html) · [RFC 9190](https://www.rfc-editor.org/rfc/rfc9190.html) · [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html) |
 | RFC 7047、ONF OpenFlow 1.3.5 | 構成Bでの構成管理と転送ルール操作。1.4 bundleは条件付きの比較項目。 [RFC 7047](https://www.rfc-editor.org/rfc/rfc7047.html) · [ONF仕様](https://opennetworking.org/wp-content/uploads/2014/10/openflow-switch-v1.3.5.pdf) |
 | IEEE 802.1AR、802.1X MKA、802.1AE、RFC 9334 | 将来レベルで機器ID、鍵合意、リンク保護、Attestationを扱う。Level 0の責務境界は18節に記載。 [802.1AR](https://1.ieee802.org/security/802-1ar/) · [802.1AE](https://1.ieee802.org/security/802-1ae/) · [RFC 9334](https://www.rfc-editor.org/rfc/rfc9334.html) |
 
@@ -134,6 +136,10 @@ sequenceDiagram
         R-->>H: Access-ChallengeとEAPの往復
         R->>R: 身元確認成功を記録 · FUNC-02
         R->>R: 現行ポリシーで許可を記録 · FUNC-03
+        R-->>H: Access-Challenge（TLS内の保護成功通知）
+        H-->>E: EAP-TLS保護成功通知
+        E->>H: データなしのEAP-TLS応答
+        H->>R: Access-Request（端末応答）
         R-->>H: Access-AcceptとEAP-Success
         H-->>E: EAP-Success
         H-->>C: 状態変化通知
@@ -231,7 +237,7 @@ flowchart LR
 | SwitchとRADIUS | S–R専用の共有秘密。RADIUSのMessage-Authenticatorを要求し、採用した双方の検証動作をPoCで確認する。 |
 | 証跡・Git | 公開可能な設定例、版、ハッシュ、匿名化結果。端末鍵、CA鍵、共有秘密、MSK等、資格情報入りイメージ、生の機密pcapは権限制限された保存先だけに置く。 |
 
-端末証明書プロファイルはBasic Constraints CA=false、用途別EKU、固有IDの候補を比較する。初回PoCのTLS 1.2固定候補は、相互運用の要因を切り分けやすい。署名鍵はRSA 2048／SHA-256またはECDSA P-256、TLS 1.2は対応するECDHE＋AES-GCMを比較し、TLS 1.3はRFC 9190の失効・運用条件を含め別ケースとする。実際の暗号スイート、鍵用途、SANの形式、失効状態、有効期間はSTEP 06までに承認する。IPやMACの値は証明書の所有を証明しない。 [RFC 5216](https://www.rfc-editor.org/rfc/rfc5216.html) · [RFC 9190](https://www.rfc-editor.org/rfc/rfc9190.html) · [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html) · [FreeRADIUS 3.2.11 TLS検証実装](https://github.com/FreeRADIUS/freeradius-server/blob/release_3_2_11/src/main/tls.c)
+基本プロファイルはTLS 1.3（RFC 9190）、`TLS_AES_128_GCM_SHA256`、ECDSA P-256、ECDHE P-256、SHA-256、HKDF-SHA256、X.509相互認証。リーフのBasic ConstraintsはCA=falseとし、用途別EKUとSANを確認する。信頼アンカーを除く全証明書を失効確認し、サーバーstaplingの実装を採用条件に含める。初回PoCでは端末の認証前IP経路を増やさず、stapleとRADIUS側のローカルCRLを評価する。詳細は[TLS 1.3追加調査・試験条件](level0_step03_tls13_profile.md)。IPやMACの値は証明書の所有を証明しない。 [RFC 5216](https://www.rfc-editor.org/rfc/rfc5216.html) · [RFC 9190](https://www.rfc-editor.org/rfc/rfc9190.html) · [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html) · [FreeRADIUS 3.2.11 TLS検証実装](https://github.com/FreeRADIUS/freeradius-server/blob/release_3_2_11/src/main/tls.c)
 
 ## 13. 認証・認可・転送許可の条件
 
@@ -306,7 +312,7 @@ LOGONの応答は操作要求の受理。状態遷移を進めるのは現行試
 | RADIUSとSwitchの認証セッションの紐付け | 制御はhostapdが当該ポート／STAで検証したRADIUS結果を起点にし、Switch起動世代、ポート世代、端末MAC、認証試行を結合する。診断ではNAS識別子、NAS-Port等の実際に出る値、Calling-Station-Id、時間窓、EAP交換とRequest/Responseの対を組み合わせる。RADIUS Identifier単独やMAC単独では世代を識別しない。相関が曖昧なら診断を不明とし、適用先の世代が不明なら許可を閉じる。ログで一意に追えない場合は、RADIUS発行の不透明なIDの伝達・公開IPCの可否を比較する。 | FUNC-06、SEC-05。STEP 05・06でキー候補を具体化し、STEP 08で再送・並行・遅着・再起動を測定。 [RFC 2865](https://www.rfc-editor.org/rfc/rfc2865.html) · [RFC 3579](https://www.rfc-editor.org/rfc/rfc3579.html) · [FreeRADIUS 3.2.11 linelog](https://github.com/FreeRADIUS/freeradius-server/blob/release_3_2_11/raddb/mods-available/linelog) |
 | OSS採用版・修正状況 | hostap 2.11は照合版。後続版または配布元の修正済みパッケージを候補として、有線制御と修正の両方を照合する。FreeRADIUS 3.2.11はPoC候補。OVS/nftablesとカーネル、OpenSSLは実配布版・パッチとAPIを採用前に確認する。 | STEP 03の調査に基づき、STEP 07の取得・構築前に固定。 [追加調査の版とセキュリティ情報](level0_step03_authentication_oss.md) · [Switch比較の固定版](level0_step03_oss_selection.md) |
 | 配布物の署名・ハッシュ | 信頼できる発行元鍵を確認し、公式署名または署名付きリポジトリと配布物のハッシュを照合する案。実測SHA-256と上流の署名確認は別項目として記録する。ソース、パッチ、ゲストイメージ、依存パッケージを同じ台帳に対応づける。 | SEC-04。STEP 07前に署名素材・対象を確定。 [hostap公式配布](https://w1.fi/releases/) · [FreeRADIUS公式リリース](https://www.freeradius.org/releases/) · [Ubuntuパッケージ管理](https://documentation.ubuntu.com/server/how-to/software/package-management/) |
-| TLS暗号方式と証明書プロファイル | 12節のTLS 1.2とRSA／ECDSA候補を比較し、初回PoCの組合せを選ぶ。TLS 1.3は失効確認と実装互換性を合わせてレビューする。 | SEC-01・03・04。STEP 06で試験条件、STEP 07・08で実ビルドと相互運用。 [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html) · [RFC 9190](https://www.rfc-editor.org/rfc/rfc9190.html) |
+| TLS暗号方式と証明書プロファイル | 12節のTLS 1.3プロファイルを先に検証。失効・保護成功・Exporter・ネゴシエーションの試験は[TLS 1.3追加調査・試験条件](level0_step03_tls13_profile.md)。TLS 1.3不成立時は原因と根拠を示し、ユーザー承認後のみTLS 1.2を独立試験する。 | SEC-01・03・04。STEP 06で試験条件、STEP 07・08で実ビルドと相互運用。 [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html) · [RFC 9190](https://www.rfc-editor.org/rfc/rfc9190.html) |
 
 実装順の判断材料は、両方式で共通の試験を実行し、EAPOL配送、遮断中の漏えい、許可取り消しの実測上限、制御APIの安定性、観測性、実装・運用工数を比較して揃える。STEP 05では共通の状態管理と方式別の接続境界を設計し、比較のために必要なPoCの実施は後続STEPで承認を得る。 [STEP 03の比較試験 SW-01〜06](level0_step03_oss_selection.md)
 
@@ -317,7 +323,7 @@ LOGONの応答は操作要求の受理。状態遷移を進めるのは現行試
 | 端末A/B | シリアルまたはゲストの操作・認証ログ。LOGON/LOGOFFの受理、EAPイベント、STATUS、試験の送信と受信の方向・連番。 |
 | Switch | hostapdの現行STAとポートイベント、Controllerの希望・適用世代、適用応答と読戻し、方向別カウンタ。Aはnf_tablesのルール・集合、BはOVSDBのofportとOpenFlowルール・統計。 |
 | RADIUS | 受信と結果のlinelog候補、本人確認の成否、ポリシー版と理由、応答種別、監視プロセスの稼働状態。 |
-| QEMU・実データ | Switch側3 netdevのfilter-dump、必要時の両端pcap、切断イベント、データパスの実ルール。遮断判定は送信、対向の不達、カウンタを照合する。 |
+| QEMU・実データ | Switch側3 netdevのfilter-dump、必要時の両端pcap、切断イベント、データパスの実ルール。TLS 1.3のServerHelloの版・suite・groupと、OSSが観測した証明書・失効・保護成功を照合する。遮断判定は送信、対向の不達、カウンタを照合する。 |
 | 共通manifest | 実施ID、ケースID、匿名化端末ID、ポート・試行世代、OS/OSS/カーネル・設定版、UTC、時刻差、採取点、証跡のハッシュ・参照先、合否・未実施・判定不能。 |
 
 pcapの時刻はQEMU仮想クロックを含むため、ゲストUTCと直接同一視せず、対応するフレームとイベントで照合する。経過時間は可能な範囲で同一ノードの単調時計を使用し、時計差を測る。生の証跡は権限制限領域に置き、Gitには匿名化した要約とハッシュを置く。切断時は最後の有効受信と最初の遮断確認、測定間隔、欠測を記録する。保存期間と時刻誤差はSTEP 06の論点。 [QEMU 10.2.1 dump実装](https://github.com/qemu/qemu/blob/v10.2.1/net/dump.c) · [STEP 02の検証方法](level0_step02_network_design.md) · [STEP 03のlinelog案](level0_step03_authentication_oss.md)

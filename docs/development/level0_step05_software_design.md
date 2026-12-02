@@ -1,5 +1,7 @@
 # Level 0 STEP 05 — ソフトウェア基本設計
 
+変更履歴（2026-12-02） — RFC 9190を基本プロファイルとする方針によりTLS 1.3を第一候補に変更。TLS 1.2はユーザー承認後の独立した互換性・切り分け試験に限定する。[TLS 1.3追加調査・試験条件](level0_step03_tls13_profile.md)
+
 状態：レビュー案。STEP 04承認済み。図、ファイル名、インターフェース、時間設定は設計候補。構築・本実装・動作試験は未実施。Level 0ではIEEE 802.1X・RADIUS・EAP-TLSと平文試験通信の転送制御を扱う。Linux Bridge＋nftablesを実装順の第一候補、OVS＋OpenFlowを第二候補とし、採用方式はレビューと比較試験で決める。 [STEP 04基本設計](level0_step04_system_design.md) · [STEP 03 Switch比較](level0_step03_oss_selection.md) · [STEP 03 認証OSS調査](level0_step03_authentication_oss.md)
 
 ## 1. ディレクトリとプロセス
@@ -388,15 +390,16 @@ stateDiagram-v2
 
 ## 7. 暗号プロファイルとOSS互換性
 
-| 項目 | 第一候補・静的に確認したこと | 後続の確認 |
-|---|---|---|
-| TLS 1.2 | `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256`（0xC02B、OpenSSL名 `ECDHE-ECDSA-AES128-GCM-SHA256`）。ECDSA P-256、署名のSHA-256、ECDHE P-256、AES-128-GCMを組み合わせる。暗号スイートのSHA-256と証明書・ハンドシェイクの署名方式は個別に確認する。 | homelab OpenSSL 3.5.5の `openssl ciphers -s -V -tls1_2 ECDHE-ECDSA-AES128-GCM-SHA256` で0xC02Bを確認済み。対象ゲストで実ビルドし、ServerHelloのsuite、選択グループ、署名方式と証明書検証を照合。 [RFC 5289](https://www.rfc-editor.org/rfc/rfc5289.html) · [RFC 8422](https://www.rfc-editor.org/rfc/rfc8422.html) |
-| FreeRADIUS 3.2.11 | 固定版の `raddb/mods-available/eap` と `src/main/tls.c` で `tls_min_version/tls_max_version`、`cipher_list`、`ecdh_curve`、`sigalgs_list` の設定経路を確認。候補は最小・最大 `1.2`、suiteを上記に限定、`ecdh_curve="prime256v1"`、必要なら `sigalgs_list="ECDSA+SHA256"` の有効性を確認する。 | Ubuntu 22.04の対象OpenSSLと暗号ポリシーで設定の実効値を確認。動的モジュールのリンク先とログ上の交渉結果を照合。 [固定版TLS実装](https://github.com/FreeRADIUS/freeradius-server/blob/release_3_2_11/src/main/tls.c) · [固定版サンプル](https://github.com/FreeRADIUS/freeradius-server/blob/release_3_2_11/raddb/mods-available/eap) |
-| wpa_supplicant / hostapd | 公式wpa_supplicant 2.11の `wpa_supplicant/config.c`、`src/crypto/tls_openssl.c` で `openssl_ciphers` とOpenSSL設定経路を確認。候補は上記suite、STEP 03の `phase1` によるTLSバージョン制約、`domain_match`。P-256はまずRADIUS側で制限し、ゲストの候補グループと照合する。hostapdは外部EAPサーバーへの中継。 | AlmaLinux 8ゲストの配布OpenSSLで、正規P-256証明書、名前不一致、異なるsuite・groupの禁止を観測。hostapの構築版は修正状況と有線IPCを確認して決定。 [wpa_supplicant 2.11公式配布](https://w1.fi/releases/wpa_supplicant-2.11.tar.gz) · [STEP 03認証追加調査](level0_step03_authentication_oss.md) |
-| X.509 | 試験用リーフの鍵はP-256、署名はECDSA/SHA-256、用途は端末clientAuth、サーバーserverAuth。CA、SAN、チェーンと登録情報はSTEP 04の候補を踏襲。 | 証明書期限、不正CA、サーバーDNS名、許容された鍵用途、未登録の有効証明書の拒否を別々に検証。 [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280.html) |
-| TLS 1.3（独立比較） | `TLS_AES_128_GCM_SHA256` を比較候補とし、P-256グループとECDSA署名方式は別の設定・観測項目とする。TLS 1.2設定に混在させず、検証・失効とセッション再開条件をレビュー。 | 対象hostapビルド、FreeRADIUS/OpenSSL、RFC 9190で求められる検証要件と実際の応答を確認。 [RFC 9190](https://www.rfc-editor.org/rfc/rfc9190.html) · [OpenSSL cipher資料](https://docs.openssl.org/3.5/man1/openssl-ciphers/) |
+第一候補はTLS 1.3（EAP-TLS RFC 9190）、`TLS_AES_128_GCM_SHA256`（0x1301）、ECDSA P-256、ECDHE P-256、SHA-256、HKDF-SHA256、X.509相互認証。Cアプリは既存OSSの制御・イベント・状態取得を使い、暗号・Exporter・認証処理を実装しない。
 
-Cアプリは暗号処理、証明書検証、EAPやRADIUSメッセージ生成を独自に実装しない。上の静的照合とホストでの暗号スイート列挙は、ゲスト間のEAP-TLS相互運用の判定とは分けて記録する。
+| 層 | 設計と確認 |
+|---|---|
+| Supplicant | 公式2.11でTLS 1.3のビルド・設定経路を確認。バージョンを1.3に限定し、EAP結果とSTATUSの実交渉を個別に記録する。サーバー名、証明書用途、stapleでの失効検証も確認する。 |
+| FreeRADIUS・OpenSSL | 3.2.11はTLS 1.3処理とExporterの調査候補。RFC 9190のサーバーstapling実装は未確認。採用版の確定前にローカルCRL・stapling・保護成功通知の検証を行う。OpenSSLは機能下限1.1.1と保守・採用条件を区別する。 |
+| ログと試験 | 同一試行のServerHello、OSS診断、EAP結果、RADIUS応答、Switch適用を照合する。TLS 1.3で暗号化される証明書、署名、保護成功の内容は通常のpcapから直接判定せず、鍵を保存しないOSS観測を使う。 |
+| TLS 1.2（第二候補） | `ECDHE-ECDSA-AES128-GCM-SHA256`（0xC02B）を承認済みの独立試験でのみ使用する。TLS 1.3不成立時は原因・根拠を報告し、承認までフォールバックや設定変更を行わない。 |
+
+固定版設定、未確認条件、ExporterのMSK・EMSK、将来のEAP由来MKAとの境界、TLS13-01〜05の試験は[TLS 1.3追加調査・試験条件](level0_step03_tls13_profile.md)。 [RFC 9190](https://www.rfc-editor.org/rfc/rfc9190.html) · [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html)
 
 ## 8. 初期化・終了・異常復旧の共通契約
 
@@ -419,7 +422,7 @@ Cアプリは暗号処理、証明書検証、EAPやRADIUSメッセージ生成�
 | OSSビルド | 自作と別に固定版・ハッシュ・署名・パッチ・設定・ビルドログを台帳化。wpa_ctrlは採用hostap配布物の公開API用ソースとヘッダを同版で取り込む候補。hostapd・wpa_supplicant・FreeRADIUS・OVSは独立実行ファイル。Aはlibmnlと任意のlibnftnl。BのControllerは公開OVSDB/OpenFlowを使い、内部libovsのABIへ依存しない案。 |
 | 実行位置 | AlmaLinux 8とUbuntu系の各対象ゲストでビルドまたは同一ABIのビルド環境で成果物を用意。各ゲストに読み取り専用媒体で投入する設計候補。Makefileの通常ターゲットでダウンロードやシステム設定変更を行わない。 |
 | 単体試験 | 設定の欠落・不正値、イベント解析と状態遷移、期限の境界・単調時計の注入、IPC応答欠損と遅着、バックエンド共通契約、ログの部分行・再読取り、子の回収をテスト。OSSイベントは秘匿化済みfixture、バックエンドは偽実装で代替。 |
-| 統合試験 | 専用QEMU 4VMで、同じゲスト資源・ケース・観測位置を使いA/B両方式を比較。認証の正／負、正規未登録、未認証・片側・両側、ARP等の双方向遮断、リンク断、Controller・各OSS停止、期限、再接続を区別。データパス送受信による判定と実測時刻を保存。 |
+| 統合試験 | 専用QEMU 4VMで、同じゲスト資源・ケース・観測位置を使いA/B両方式を比較。TLS13-01〜05の交渉・失効・Exporter、認証の正／負、正規未登録、未認証・片側・両側、ARP等の双方向遮断、リンク断、Controller・各OSS停止、期限、再接続を区別。データパス送受信による判定と実測時刻を保存。 |
 | 実行ゲート | 単体試験はホスト設定変更なしを前提。統合試験は承認済みSTEPに限って実施。VM起動、パッケージ取得、TAP等はSTEP 02の権限・隔離計画に従う。 |
 
 [STEP 02の取得・構築経路](level0_step02_network_design.md) · [STEP 03の依存・版](level0_step03_authentication_oss.md) · [GNU Makeマニュアル](https://www.gnu.org/software/make/manual/make.html)
@@ -431,7 +434,7 @@ Cアプリは暗号処理、証明書検証、EAPやRADIUSメッセージ生成�
 | 両方式の共通操作の型、イベント順序、ワーカー上限、停止時の上限 | FUNC-04・06、L0-T07・10。STEP 06で詳細化し、STEP 09で観測。 |
 | 明示開始前の隔離、認証世代とRADIUS相関、期限の出典と実際の更新条件 | SEC-01、OPEN-02・04。STEP 06で仕様化し、STEP 08・09でPoC。 |
 | 各時間の候補値、特にController／ovs-vswitchd停止時の残存許可、独立監視の採否 | OPEN-04・06、L0-T10。STEP 06で判定基準、STEP 09で実データパスを試験。 |
-| 暗号設定の正確なキー・効果、実ゲストの互換性、採用版・修正・署名・ハッシュ | SEC-03・04。STEP 06で試験条件、STEP 07・08で実測。 |
+| TLS 1.3の設定の実効値、RFC 9190のサーバーstapling、ゲスト互換性、採用版・署名・ハッシュ | SEC-03・04。STEP 06で試験条件、STEP 07・08で実測。 |
 | A先行の妥当性と最終採用方式 | STEP 06で同一の比較条件を設定。後続の比較とユーザーレビューで決定。 |
 
 Level 3レビュー候補は「認証セッション期限とデータパス許可期限を分ける理由」と「Controller停止時にA/Bでどの観測が必要か」。回答・評価・補足はレビュー後に記録する。STEP 06の着手、構築、本実装は各段階の承認を待つ。

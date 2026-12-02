@@ -1,5 +1,7 @@
 # Level 0 STEP 03 — 認証OSS・依存ライブラリの追加調査
 
+変更履歴（2026-12-02） — RFC 9190を基本プロファイルとする方針によりTLS 1.3を第一候補に変更。TLS 1.2はユーザー承認後の独立した互換性・切り分け試験に限定する。[TLS 1.3追加調査・試験条件](level0_step03_tls13_profile.md)
+
 調査日：2026-12-02。Linux Bridge＋nftablesとOVS＋OpenFlowの承認済み比較は既存資料に記載。本書は両構成に共通する認証、Cアプリとの接続、ビルド依存の調査結果。以下の「確認」は公式配布ソースまたは仕様の静的確認を指す。設定値はPoC候補。ゲスト構築、ビルド、プロセス起動、通信試験は未実施。 [STEP 03のSwitch比較](level0_step03_oss_selection.md) · [STEP 02の設計](level0_step02_network_design.md) · [開発計画](level0_codex_plan.md)
 
 ## 1. 取得元と照合
@@ -8,7 +10,7 @@
 |---|---|---|
 | wpa_supplicant | [w1.fi公式 2.11](https://w1.fi/releases/wpa_supplicant-2.11.tar.gz) | `912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a` |
 | hostapd | [w1.fi公式 2.11](https://w1.fi/releases/hostapd-2.11.tar.gz) | `2b3facb632fd4f65e32f4bf82a76b4b72c501f995a4f62e330219fe7aed1747a` |
-| FreeRADIUS | [公式リポジトリのタグ release_3_2_11](https://github.com/FreeRADIUS/freeradius-server/tree/release_3_2_11)（構築候補） | `505be573964cec270a9ae1b6d04f57581aa173f2dd48a2d24a8054e89bac3bdb` |
+| FreeRADIUS | [公式リポジトリのタグ release_3_2_11](https://github.com/FreeRADIUS/freeradius-server/tree/release_3_2_11)（TLS 1.3処理の調査候補。サーバーstaplingは未確認） | `505be573964cec270a9ae1b6d04f57581aa173f2dd48a2d24a8054e89bac3bdb` |
 | FreeRADIUS | [公式リポジトリのタグ release_3_2_7](https://github.com/FreeRADIUS/freeradius-server/tree/release_3_2_7)（前回比較の照合点） | `ebb906a236a8db71ba96875c9e53405bc8493e363c3815af65ae829cb6c288a3` |
 | libnftnl | [Netfilter公式 1.2.6](https://netfilter.org/projects/libnftnl/files/libnftnl-1.2.6.tar.xz) | `ceeaea2cd92147da19f13a35a7f1a4bc2767ff897e838e4b479cf54b59c777f4` |
 
@@ -45,10 +47,10 @@ Cアプリは各端末上のwpa_supplicantのUnix制御ソケットへ直接接�
 |---|---|
 | `wpa_supplicant/.config` | `CONFIG_DRIVER_WIRED=y`、`CONFIG_IEEE8021X_EAPOL=y`、`CONFIG_EAP_TLS=y`、`CONFIG_CTRL_IFACE=y`、`CONFIG_TLS=openssl`。実NICと不要な無線ドライバの有無はビルド記録で確認。 |
 | ゲスト内 `wpa_supplicant.conf` | `ctrl_interface=DIR=/run/level0/wpa GROUP=<専用グループ>`、`ap_scan=0`、`update_config=0`。プロセス起動時に有線ドライバ `-D wired` と対象IF `-i access0` を指定。 |
-| `network={…}` | `key_mgmt=IEEE8021X`、`eap=TLS`、`eapol_flags=0`（動的WEP鍵を要求しない）、`identity="node-a"` または `"node-b"`、`ca_cert`、`client_cert`、`private_key` はゲスト用パス、`domain_match="radius.level0.test"` を証明書のDNS SANと一致させる。初回PoCはTLS 1.2固定候補。 `phase1="tls_disable_tlsv1_0=1 tls_disable_tlsv1_1=1 tls_disable_tlsv1_3=1"` とFreeRADIUSの最小・最大設定を照合する。 |
+| `network={…}` | `key_mgmt=IEEE8021X`、`eap=TLS`、`eapol_flags=0`（動的WEP鍵を要求しない）、`identity="node-a"` または `"node-b"`、`ca_cert`、`client_cert`、`private_key` はゲスト用パス、`domain_match="radius.level0.test"` を証明書のDNS SANと一致させる。初回PoCはTLS 1.3を限定。 `phase1="tls_disable_tlsv1_0=1 tls_disable_tlsv1_1=1 tls_disable_tlsv1_2=1 tls_disable_tlsv1_3=0"` とFreeRADIUSの設定を照合する。試験構成でサーバーstaplingを確認した後、端末は `ocsp=2` を評価する。 |
 | Switch側 `hostapd.conf` | `driver=wired`、`ieee8021x=1`、`eap_server=0`、`auth_server_addr=198.18.20.2`、`auth_server_port=1812`、`own_ip_addr=198.18.20.1`、アクセスごとの `interface` と `ctrl_interface`。共有秘密はゲスト内の権限制限済み設定に保持。 |
 
-設定根拠は2.11公式配布物の各サンプルと実装。TLS 1.3は比較試験の独立ケースとし、RFC 9190の検証条件と双方の機能を確認してから決める。 [wpa_supplicant公式配布](https://w1.fi/releases/wpa_supplicant-2.11.tar.gz) · [hostapd公式配布](https://w1.fi/releases/hostapd-2.11.tar.gz) · [RFC 9190](https://www.rfc-editor.org/rfc/rfc9190.html)
+設定根拠は2.11公式配布物の各サンプルと実装。TLS 1.3の設定値、RFC 9190の必須条件と確認済みの範囲は[TLS 1.3追加調査・試験条件](level0_step03_tls13_profile.md)に記載。 [wpa_supplicant公式配布](https://w1.fi/releases/wpa_supplicant-2.11.tar.gz) · [hostapd公式配布](https://w1.fi/releases/hostapd-2.11.tar.gz) · [RFC 9190](https://www.rfc-editor.org/rfc/rfc9190.html)
 
 ## 3. FreeRADIUS 3.2.11
 
@@ -75,7 +77,7 @@ Cアプリは各端末上のwpa_supplicantのUnix制御ソケットへ直接接�
 |---|---|
 | `raddb/clients.conf` | 許可NAS `ipaddr=198.18.20.1`、`secret` は保護されたゲスト設定、`require_message_authenticator=yes`、`limit_proxy_state=yes`。両端のMessage-Authenticator生成・検証と、設定の実効値を確認する。 |
 | `raddb/sites-available/level0` | `listen` 節で `type=auth`、`ipaddr=198.18.20.2`、`port=1812` を個別行で設定。 `authorize`／`authenticate` にEAPを組み込み、`post-auth`で専用ログ。CAに属する有効な証明書の検証と、許可済み端末かの判定を分ける。 |
-| `raddb/mods-available/eap` | `default_eap_type=tls`、`tls-config tls-common` に `ca_file`、`certificate_file`、`private_key_file`。サーバー証明書には所定のDNS SAN。 `tls` 節の `tls=tls-common` と `configurable_client_cert=no` を候補とする。 `tls_min_version="1.2"`、`tls_max_version="1.2"`、`cache { enable=no }`。利用しないEAPタイプは有効化範囲から外す。CRL・失効方式はSEC-03との対応を別にレビューする。 |
+| `raddb/mods-available/eap` | `default_eap_type=tls`、`tls-config tls-common` に `ca_file`、`certificate_file`、`private_key_file`。サーバー証明書には所定のDNS SAN。 `tls` 節の `tls=tls-common` と `configurable_client_cert=no` を候補とする。 `tls_min_version="1.3"`、`tls_max_version="1.3"`、`cipher_suites="TLS_AES_128_GCM_SHA256"`、`group_list="prime256v1"`、`sigalgs_list="ecdsa_secp256r1_sha256"`、`cache { enable=no }`。利用しないEAPタイプは有効化範囲から外す。CRLとサーバーstaplingを別々に検証する。 |
 | 証明書に基づく認可 | `tls` の `virtual_server` で検証済み証明書属性を照合する案。発行元とシリアル等を許可登録に結合する。実際に参照可能な属性名、同一性確認の条件、拒否ログへの理由搬送はPoC待ち。EAP Identity単独を端末本人の証拠にしない。 |
 
 [固定版EAP設定](https://github.com/FreeRADIUS/freeradius-server/blob/release_3_2_11/raddb/mods-available/eap) · [固定版NAS設定](https://github.com/FreeRADIUS/freeradius-server/blob/release_3_2_11/raddb/clients.conf) · [FreeRADIUSセキュリティ告知](https://www.freeradius.org/security/)
@@ -99,7 +101,7 @@ Cアプリは各端末上のwpa_supplicantのUnix制御ソケットへ直接接�
 | `int SSL_CTX_load_verify_locations(SSL_CTX *ctx, const char *CAfile, const char *CApath)` | CA PEMのパス、ディレクトリを使わない場合のCApathはNULL。1成功、0失敗。 |
 | `void SSL_CTX_set_verify(SSL_CTX *ctx, int mode, SSL_verify_cb callback)`、`void SSL_set_verify(SSL *s, int mode, SSL_verify_cb callback)` | 証明書検証モードとコールバック。サーバーのクライアント証明書必須時はPEERとFAIL_IF_NO_PEER_CERTの組み合わせを確認。コールバックは `int(int preverify_ok, X509_STORE_CTX *x509_ctx)`。 |
 | `int SSL_connect(SSL *ssl)`、`int SSL_read(SSL *ssl, void *buf, int num)`、`int SSL_write(SSL *ssl, const void *buf, int num)` | connect成功1、read/write成功時は正のバイト数。失敗または再試行は `int SSL_get_error(const SSL *ssl, int ret)` で区別。 |
-| `int SSL_export_keying_material(SSL *s, unsigned char *out, size_t olen, const char *label, size_t llen, const unsigned char *context, size_t contextlen, int use_context)` | 長さ・ラベル・コンテキストはEAP-TLSモジュールと規格に従い、1成功、0失敗。 |
+| `int SSL_export_keying_material(SSL *s, unsigned char *out, size_t olen, const char *label, size_t llen, const unsigned char *context, size_t contextlen, int use_context)` | 長さ・ラベル・コンテキストはEAP-TLSモジュールと規格に従い、1が成功。その他は失敗として扱う。 |
 
 [OpenSSL 3.5 APIヘッダ](https://github.com/openssl/openssl/blob/openssl-3.5.10/include/openssl/ssl.h.in) · [検証API](https://docs.openssl.org/3.5/man3/SSL_CTX_set_verify/) · [3.0移行ガイド](https://docs.openssl.org/3.0/man7/migration_guide/)
 
@@ -129,7 +131,7 @@ Cアプリは各端末上のwpa_supplicantのUnix制御ソケットへ直接接�
 | 対象 | 2026-12-02時点で確認した状況 |
 |---|---|
 | hostap 2.11 | 2.11は公式ソース照合点。公式配布一覧に後続版2.12.1がある。上流告知とディストリビューションのwpaセキュリティ情報を照合し、採用版のパッチと有線ビルドでの該当性を確定する。2.11無修正ビルドの採用は保留。 [上流配布](https://w1.fi/releases/) · [上流告知](https://w1.fi/security/) · [Ubuntu wpa CVE一覧](https://ubuntu.com/security/cves?package=wpa) |
-| FreeRADIUS | 上流は2026-11-25に複数の修正を含む3.2.11／3.0.29への更新を推奨。3.2.7は構築候補から外し、3.2.11をPoC候補とする。CVE-2024-3596の対策としてNASとサーバーのMessage-Authenticator処理と設定値を確認する。 [上流告知](https://www.freeradius.org/security/) · [Ubuntu CVE-2024-3596](https://ubuntu.com/security/CVE-2024-3596) |
+| FreeRADIUS | 上流は2026-11-25に複数の修正を含む3.2.11／3.0.29への更新を推奨。3.2.7は構築候補から外し、3.2.11をTLS 1.3の技術調査候補とする。RFC 9190合格構成の採用はサーバーstapling等の確認を要する。CVE-2024-3596の対策としてNASとサーバーのMessage-Authenticator処理と設定値を確認する。 [上流告知](https://www.freeradius.org/security/) · [Ubuntu CVE-2024-3596](https://ubuntu.com/security/CVE-2024-3596) |
 | OpenSSL | 上流の通常サポートでは1.1.1・3.0は終了し、3.5 LTSは2030-04-08まで。AlmaLinux・Ubuntuの配布ビルドは上流番号だけで判定せず、対象リポジトリの更新番号と告知で照合。専用版は3.5.10を比較点とし、構築時に後続更新と署名を再確認する。 [上流サポート方針](https://openssl-library.org/policies/releasestrat/) · [上流脆弱性一覧](https://openssl-library.org/news/vulnerabilities/) |
 | Linux・OVS・Netlink関連 | Switch比較の各固定版はソース照合点。OVS 3.3.5には後続のパッチ版がある。ゲストのカーネルABI、OVS、libnl、libmnl、libnftnl、nftablesの実パッケージと修正一覧の対応は未確定。PoCのパッケージ固定前に上流と配布元の告知・changelogを照合する。 [OVS公式リリース](https://www.openvswitch.org/download/) · [Netfilter公式リリース](https://www.netfilter.org/projects/nftables/) · [Ubuntuセキュリティ告知](https://ubuntu.com/security/notices) |
 
@@ -137,7 +139,7 @@ Cアプリは各端末上のwpa_supplicantのUnix制御ソケットへ直接接�
 |---|---|
 | AUTH-01 · 開発STEP 07・08 | 初期未認証、メニュー開始、停止、再開始、リンク再接続で4コマンドの応答・状態・イベント・pcapを照合。有線でのENABLE/DISABLEの影響、意図しない起動時認証、Logoff受信とSwitchの遮断は個別判定。 |
 | AUTH-02 · STEP 08・09 | 正規・不正証明書、サーバー名不一致、期限切れ、有効な証明書のポリシー拒否、サーバー停止を区別。Access-Accept/Reject/無応答、linelogの列と拒否理由、NASとSupplicantの状態、Switchの実ルールを同じ試行に関連づける。 |
-| AUTH-03 · STEP 07・08 | ゲストごとに採用版、配布パッチ、SHA-256、実ビルドフラグ、動的リンクとproviderを確認。TLS 1.2の開始・成功・拒否を測定し、TLS 1.3はRFC 9190の条件を確認してから別に評価。 |
+| AUTH-03 · STEP 07・08 | ゲストごとに採用版、配布パッチ、SHA-256、実ビルドフラグ、動的リンクとproviderを確認。TLS 1.3の版・suite・group、保護成功、Exporterと失効を先に評価する。[TLS 1.3追加調査・試験条件](level0_step03_tls13_profile.md)のTLS13-01〜05を参照。 |
 | AUTH-04 · STEP 07・11 | FreeRADIUSの起動・終了、UDP受付、異常終了の監視、専用ログのアクセス権・ローテーション・欠測の扱いを確認。 |
 
 残る判断は、hostapの構築版、OpenSSLと依存パッケージの実版、試験開始時のSupplicant初期化手順、認可・失効の条件、ログの試行IDと保持方法。関連はSEC-01・03〜05、FUNC-02〜04・06、OPEN-03〜06。理解度レビューでは、LOGONとプロファイルの有効化の違い、およびAccess-AcceptとSwitchでの許可適用を別々に確認する理由を扱う。回答・評価・補足はレビュー後に記録する。
