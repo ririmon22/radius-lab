@@ -1,0 +1,16 @@
+#cloud-config
+hostname: @HOST@
+manage_etc_hosts: true
+ssh_pwauth: false
+package_update: false
+package_upgrade: false
+users:
+  - name: lab
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: false
+    passwd: '@PASSWORD_HASH@'
+bootcmd:
+  - [sysctl, -w, net.ipv4.ip_forward=0, net.ipv6.conf.all.forwarding=0]
+runcmd:
+  - [systemctl, enable, --now, serial-getty@ttyS0.service]

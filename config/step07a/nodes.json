@@ -1,0 +1,16 @@
+{
+  "switch": {"base":"noble","memory":2048,"cpus":2,"disk":24,"links":[
+    {"name":"lan-a","socket":"as","mac":"02:52:00:00:01:02"},
+    {"name":"lan-b","socket":"bs","mac":"02:52:00:00:02:02"},
+    {"name":"radius0","socket":"sr","mac":"02:52:00:00:03:01","address":"198.18.20.1/30"}
+  ]},
+  "a": {"base":"alma","memory":1536,"cpus":1,"disk":20,"links":[
+    {"name":"access0","socket":"as","mac":"02:52:00:00:01:01","address":"198.18.10.11/24"}
+  ]},
+  "b": {"base":"alma","memory":1536,"cpus":1,"disk":20,"links":[
+    {"name":"access0","socket":"bs","mac":"02:52:00:00:02:01","address":"198.18.10.12/24"}
+  ]},
+  "radius": {"base":"jammy","memory":2048,"cpus":1,"disk":24,"links":[
+    {"name":"radius0","socket":"sr","mac":"02:52:00:00:03:02","address":"198.18.20.2/30"}
+  ]}
+}
