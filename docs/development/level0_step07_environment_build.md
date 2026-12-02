@@ -163,7 +163,7 @@ QMPによるA側Switch NICの操作でSwitch carrierは **1→0→1**、A側は1
 - ゲスト時刻の起動時ずれを踏まえ、継続同期と時刻保証の方法は未決定。
 - 07-Bの共通OSS構築と07-CのRADIUS実現性試験は未着手。
 
-## 8. STEP 07-B 共通OSS構築計画（承認待ち）
+## 8. STEP 07-B 共通OSS構築計画（承認済み）
 
 公式情報の照合日 2026-12-03。以下はビルド対象の候補。環境への取得、依存導入、ビルド、実行は承認後に行う。A/BはAlmaLinux 8、SwitchはUbuntu 24.04の07-A停止済み原本から新規overlayを作る。RADIUSのゲスト構築と採用は07-Cで審議する。
 
@@ -200,3 +200,92 @@ QMPによるA側Switch NICの操作でSwitch carrierは **1→0→1**、A側は1
 | OSS-B04 | 別の専用環境で `system` datapathを作成し、カーネル側dp/portとOVSDBの実状態を照合。専用UnixソケットでOVSDB JSON-RPCスキーマ参照と試験トランザクション、OpenFlow 1.3 Hello／Features／Barrierとフロー統計を確認する。初期dropを確認し終了後にnamespaceとDB・ソケットを回収する。 |
 
 承認後にビルドスクリプト・設定テンプレートを追加し、以上の結果を実測で記録する。方式A/Bを共通条件で比較し、最終採用は別途レビューする。次のゲートは候補版・取得経路・専用ゲストへの依存導入と試験権限の承認。
+
+## 9. STEP 07-B 共通OSS構築の実行記録
+
+### 9.1 取得・採用条件の照合
+
+公式HTTPSでホストから専用領域へ取得し、独立した作業overlayへQEMUの読取り専用CD-ROMで搬入した。APTはホストのシステムとは別の索引・status・アーカイブを使用し、専用ゲスト内では取得先を無効にしてローカルファイルから依存を導入した。Ubuntu archive署名鍵は `F6ECB3762474EDA9D21B7022871920D1991BC93C`。AlmaLinux BaseOS／AppStreamのrepomd署名鍵は `BC5EDDCADF502C077F1582882AE81E8ACED7258B`。AlmaLinuxは署名付き索引に載るprimary XMLとRPMのSHA-256を照合した。取得ログ、束のマニフェスト、ISOとrawログはGit除外領域に保管する。
+
+| 固定入力 | SHA-256 | 出所と修正根拠 |
+|---|---|---|
+| OpenSSL 3.5.10 tar.gz | `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03` | 公開SHA-256と一致。OpenPGP主鍵 `B146647E45A7B33947AB226B2A2C87D161692D40`、署名副鍵 `C46ED3F2CBEFDA1FDAADA44264ED7B1DCCE71CB2`。TLS 1.3 key-shareおよびX.509 CRLの修正は上流ノートに記載。 [公式配布](https://www.openssl-library.org/source/) · [修正](https://mirror.openssl-library.org/news/openssl-3.5-notes/) |
+| hostapd 2.12.1 tar.gz | `994bfae6b4277401eb34a605c8183505408ee85eda4d9648366a4300aa04931c` | 公式配布署名、署名鍵 `EC4AA0A991A5F2464582D52D2B6EF432EFC895FA`。配布物のChangeLogと上流2026-5の修正版記載を照合。 [配布物](https://www.w1.fi/releases/) · [Message-Authenticator勧告](https://w1.fi/security/2026-5/incomplete-radius-message-authenticator-attribute-validation-in-hostapd.txt) |
+| wpa_supplicant 2.12 tar.gz | `08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6` | hostapdと同じ鍵で公式署名を検証。配布ChangeLogにMLO検証、PMKSAコンテキスト、SAE要素、mesh AMPEの修正。検証構成は有線のみ。 [上流勧告](https://w1.fi/security/) |
+| libmnl 1.0.5-2build1 .dsc | `87ea0b2b02fc4b9d408bd942fefb6dd15bb162b9d9acade2a78928441d4bcdb2` | Noble署名済みSources。orig SHA-256 `274b9b919ef3152bfb3da3a13c950dd60d6e2bcd54230ffeca298d03b40d0525`。 [Ubuntuパッケージ](https://packages.ubuntu.com/noble/libmnl-dev) |
+| libnftnl 1.2.6-2build1 .dsc | `824459cc42ec67dc8baece9ac017afd0c9db8de219c1da0c946b6fe4c5de887f` | Noble署名済みSources。orig SHA-256 `ceeaea2cd92147da19f13a35a7f1a4bc2767ff897e838e4b479cf54b59c777f4`。 [Ubuntuパッケージ](https://packages.ubuntu.com/noble/libnftnl11) |
+| nftables 1.0.9-1ubuntu0.1 .dsc | `8fa64c8a749b48f9dfcb7ab53e2de3f38ec22a6404b6ada36f1daae790a9a255` | Noble署名済みSources。orig SHA-256 `a3c304cd9ba061239ee0474f9afb938a9bb99d89b960246f66f0c3a0a85e14cd`。CVE-2026-99285に関するカーネル側修正と、nftables 1.1.0未満のbyteorder生成に関するUbuntuの注記を別々に扱う。 [Ubuntu Sources](https://packages.ubuntu.com/source/noble-updates/nftables) · [CVEの影響](https://ubuntu.com/security/CVE-2026-99285) |
+| Noble GA Linux 6.8.0-151.151 | image `0100b9df02a44fd4038bf4f0b98e3f8699bfb6c398d8eeac3c607af34f96a2f8`、modules `b1784b7a049c8b1841bcb464bb2b8d101a0c265bf2263059d815bef1f4aed91a`、modules-extra `9d240bb3e6e269c12b294aae1214be2ead0f0c578648c3eb7c0d8c87a6aa9544` | Noble署名済みPackages。Bridge／nf_tables用に比較基準6.8.0-147から更新候補を固定。 [USN-9173-1](https://ubuntu.com/security/notices/USN-9173-1) |
+| OVS 3.7.1 署名タグから生成したtar.gz | `7c31e470b943851b5494fd9a90cb45594df0b24df7bb592084e9b2980febd295` | 署名鍵 `87E99AD51296AC7098F36D5AB9F7EC77C829BF96`。公式メンテナー一覧掲載のアドレスで公開鍵を照合し、タグv3.7.1、コミット `7921d9c6924b8934ea1de9481891ac1172649280` を検証。CVE-2026-34956修正を含む。 [メンテナー一覧](https://docs.openvswitch.org/en/stable/internals/maintainers/) · [OVS勧告](https://mail.openvswitch.org/pipermail/ovs-announce/2026-March/000393.html) |
+
+OVS Kernel Datapathは、UbuntuによるCVE-2026-139093の対象ABI判定／修正版が確定するまで使用保留とする。ユーザー空間バイナリとOVSDBは分けて扱う。確認の再開条件は、Ubuntuの判定更新と同ABIの署名・ハッシュ再照合。 [Ubuntuの評価](https://ubuntu.com/security/CVE-2026-139093)
+
+### 9.2 ビルド、構成と障害対応
+
+- SwitchのOpenSSLとhostapdは `run-07b-01` の専用overlayで構築。OpenSSL 3.5.10は `Configure linux-x86_64 shared --libdir=lib`、専用prefix・設定ディレクトリ・ELF RUNPATH、`make -j2`、`make test TESTS='test_sslapi test_ssl_new'`、`make install_sw` を使用。上流の選択した2レシピは36件PASS。 `install_sw` では専用 `openssl.cnf` が配置されなかったため、同じ検証済みソースから専用prefixに配置し、標準設定は操作していない。
+- hostapdは `CONFIG_DRIVER_WIRED=y`、`CONFIG_CTRL_IFACE=y`、`CONFIG_TLS=openssl`。有線Authenticatorの外部RADIUSクライアントを含むビルドで、組込みEAPサーバーを有効にしない。fixtureは一時veth、閉じたネットワーク名前空間、loopbackの宛先、試行ごとの一時値を使い、実RADIUSを起動しない。このビルドでは `eap_server` 設定行が未知項目になるためfixtureから除いた。API用Cコードは `wpa_ctrl.h` の前に `size_t` を定義する標準ヘッダーをインクルードした。
+- APTの最初の依存導入は `--no-download` によってローカルファイルも取り込めず終了100。再試行はAPT取得先を無効化し、ISO上のローカルパスだけで解決。NetfilterとOVSの最初の依存集合は空のゲストstatusから作られ、専用Switchコピーの既存パッケージ削除を伴った。このコピーは原因切り分けと補助試験用とする。再構築では未変更Switchのstatusから依存集合を再解決し、`--no-remove` を指定した。取得側と導入側で標準OpenSSLパッケージを更新対象から外した。
+- Netfilterの3ソースはUbuntu版の `debian/rules` と依存を使い、`dpkg-buildpackage -b -us -uc`、`DEB_BUILD_OPTIONS=parallel=2` で構築。パッケージ成果物は専用stagingへ展開した。nft CLIの主要動的依存は再ビルドした `libnftables.so.1`、`libmnl.so.0`、`libnftnl.so.11` とOSのlibedit、libxtables、Jansson、GMP、libc。OpenSSLへの直接依存なし。
+- OVS 3.7.1は検証したタグのツリーから `boot.sh`、`configure --without-dpdk --disable-ssl --prefix=<専用prefix>`、`make -j2`、`make install`。Autoconf、Automake、libtool、C、Pythonを使用。実リンクの主要OSライブラリはlibm、libc。07-Bの通信はローカルUnixソケットのためOVSのSSLを無効にした。認証用TLSプロファイルには影響しない。
+- AlmaLinuxの初回の手動RPM集合は異なるPerlモジュール系列が混在し、標準系列に限定した集合にも `perl(Pod::Escapes)` 等が欠けていた。BaseOS／AppStreamの署名済みメタデータをISOで渡し、AゲストのDNF dry runが選んだ71 RPMの版・アーキテクチャを固定。全SHA-256を署名付きprimary索引と照合し、各ゲストの `rpmkeys --checksig` とDNF gpgcheckで確認した。
+- AlmaLinuxのOpenSSL設定生成で `Time::Piece` が追加で必要だった。DNFで `perl-Time-Piece-1.31-423.el8_10.1.x86_64` を選び、署名・SHA-256を照合して再試行。最終依存束は72 RPM。
+- AlmaLinuxで有線Supplicantを `ip netns exec` 経由で起動したとき、SELinuxの `ifconfig_t` に対する `dac_read_search` 拒否をAVCで観測した。名前空間への実行を `nsenter --net=...` に変更し、SELinux EnforcingのままA/Bで再試験した。
+- ISOをホット交換する際、ゲストからunmountを確認してからQMPで読取り専用CDのトレイを開いた。ラベルのudevリンクが直ちに更新されない場合があり、交換後は `/dev/sr1` をread-onlyでマウントしてISO内マニフェストを照合した。更新カーネルの初回導入は `wireless-regdb` の不足で終了100。署名済みPackagesから不足依存を取得した。
+
+依存束のファイル名（版・アーキテクチャを含む）とSHA-256は[依存配布物管理台帳](level0_step07b_dependency_manifest.tsv)に記録した。Nobleの主要ビルド依存はGCC 13.3.0、Make 4.3、Perl 5.38.2、Autoconf 2.71、Automake 1.16.5、Libtool 2.4.7。AlmaLinuxの主要依存はGCC 8.5.0-31.el8_10.alma.1、Make 4.2.1-11.el8、Perl 5.26.3-423.el8_10.1。Nobleの標準OpenSSL／libssl3t64は導入前後で `3.0.13-0ubuntu3.16`。AlmaLinuxの標準openssl／openssl-libsは採用RPMの取引に含めず、導入後も `1.1.1k-18.el8_6`。
+
+### 9.3 実行ファイルとライブラリのSHA-256
+
+下表のNetfilterとOVSの値は初回ビルドと、既存パッケージを削除せず再構築したSwitchで一致した。ユーザー空間のバイナリに対する測定で、方式A/Bの最終採用は保留。
+
+| 生成物 | SHA-256 |
+|---|---|
+| Switch `openssl` 3.5.10 | `4e2452d105ef12072aa931e455c2d6b1a688384a8d58f1ac05be40223253e118` |
+| Switch `libssl.so.3` | `ec78582375e3da4ceaa7211ecb4fac163cc305a0b11a66cc87ad2b63180bbf55` |
+| Switch `libcrypto.so.3` | `93b0afd46501bd4a616459ef80069ce95e967f17694b5409cb1fc9d0ba400339` |
+| Switch `hostapd` 2.12.1 | `db949aa0ce0bc9099331b8cc7826cbca8c8ec59fe88abf690e7834085cc95150` |
+| A/B `wpa_supplicant` 2.12（同一） | `55436d117d5b34db30054d3ddece79afba6db458b8a4b28408ae638ed705816b` |
+| A/B `openssl` 3.5.10（同一） | `2bb2421c0579a6297f5a78cc06bff6280a165ccb46816c5f09dd29cba7e5da8f` |
+| A/B `libssl.so.3`（同一） | `15e6b3fce3ef97951ad58d8f9b24cee14d6136b2dc2a6962b37ec1022063545c` |
+| A `libcrypto.so.3` | `232475c37366610d18a35cd8aac8e7c0fe5eb3eaa1c11f06e0fc5b8c3baa0838` |
+| B `libcrypto.so.3` | `c7cc616448e9dc4c348621b361ab737037e16c3e4105667d7be8a97b229f97b9` |
+| `nft` 1.0.9-1ubuntu0.1 | `3f1c21553e62716ef1abfcf31f51ff94eb73ff4234a6653bac754a42f936d1c7` |
+| `libmnl.so.0` 1.0.5-2build1 | `b3f28511bf9f4ff0e321c96d01b2af9379906f9a45fd4af2b4bb2c775f910d13` |
+| `libnftnl.so.11` 1.2.6-2build1 | `f1f5535cff4cf4d233ce1318f9ec8f607195fbf3cad0311a1a987f8d84f7e238` |
+| `libnftables.so.1` 1.0.9-1ubuntu0.1 | `4a584be70dfc087bb079960c5ddcc48735775c76b200704875be597538c09423` |
+| `ovsdb-server` 3.7.1 | `c095351bd12966b5ddf6025d3039e33fe6a374a33dae527f7d9feb15e7d94fbb` |
+| `ovsdb-client` 3.7.1 | `14a8cb7c67ca5cd233a60a364e1ac2864d08d452c5356a0a74a0b369cdaacb79` |
+| `ovs-vswitchd` 3.7.1 | `a99113f005c33a56798c7839fd41db07e0820f558abcb16097425f82de266ad0` |
+| `ovs-ofctl` 3.7.1 | `3c0f79946c6627846e9d531507f4f4923ff433c108c63fbad9b0b7e731adc633` |
+
+Switchの専用OpenSSL CLIは `/home/lab/step07b/openssl/lib/libssl.so.3` と同ディレクトリの `libcrypto.so.3` を解決した。hostapdは専用 `libcrypto.so.3` を実プロセスの `/proc/<pid>/maps` で確認。外部RADIUSクライアントとして構築したバイナリの依存に `libssl.so.3` は現れなかった。
+
+A/BのSupplicantとOpenSSL CLIの動的リンク先は `/home/lab/step07b-r2/openssl/lib/libssl.so.3` と同ディレクトリの `libcrypto.so.3`。A/Bで実行バイナリのSHA-256が一致した。別々にビルドした `libcrypto.so.3` のハッシュはゲストごとに記録した。OpenSSL 3.5.10の選択上流試験はA/Bとも36件PASS、汎用TLS試験は両方でTLS 1.3、指定スイート、サーバー証明書の検証成功。
+
+### 9.4 受入試験と判定範囲
+
+| 試験 | 実測・判定 |
+|---|---|
+| OSS-B01 / Switch | 専用OpenSSL 3.5.10、hostapd 2.12.1、Netfilter 3ソース、OVS 3.7.1ユーザー空間のビルド・バージョン・ハッシュ・動的依存を確認。2回のNetfilter・OVSビルドの上表SHAは一致。 |
+| OSS-B01 / A/B | `wpa_supplicant` 2.12を両VMでビルド。A/B共通の有線、IEEE 802.1X EAPOL、EAP-TLS、TLS 1.3、Unix ctrl_ifaceを有効。固定版Makefileが `CONFIG_EAP_TLSV1_3` を `-DEAP_TLSV1_3` に反映することをソース照合。両VMで版、ハッシュ、専用OpenSSLへの解決を確認。 |
+| OSS-B02 / Switch | 有線 `hostapd` のUnix制御ソケットはroot:root、mode 770。試験用Cプログラムによるopen、PING（5 bytes）、STATUS（464 bytes）、ATTACH、DETACH、closeに成功。汎用TLS試験はループバックでTLS 1.3、`TLS_AES_128_GCM_SHA256`、サーバーX.509検証成功。両端の候補グループと署名方式をP-256とECDSA/SHA-256に限定。EAP-TLSの相互認証やRFC 9190の適合性の判定は07-C以降。 |
+| OSS-B02 / A/B | 隔離vethで `-D wired` 起動。制御ソケットroot:root、mode 770。C APIでopen、PING（5 bytes）、STATUS（49 bytes）、ATTACH、DETACH、closeに両方成功。各daemonの `/proc/<pid>/maps` に専用 `libssl.so.3` と `libcrypto.so.3` を確認。汎用TLS試験も両方成功。 |
+| OSS-B03 / Linux Bridge | 6.8.0-151-genericで `CONFIG_BRIDGE=m`、`CONFIG_NF_TABLES=m`、`CONFIG_NF_TABLES_BRIDGE=m` を確認。隔離名前空間のveth間はbridge familyのdrop設定前・設定中・削除後で両試行とも **2/2→0/2→2/2**。dropカウンタは6 packets／452 bytes（試行1）、8 packets／584 bytes（再構築Switch）。rtnetlinkのリンク通知とBridge読戻し、libmnl／libnftnlのNETLINK_NETFILTERテーブル読戻しが成立した。 |
+| OSS-B04 / OVSユーザー空間補助試験 | 3.7.1の専用OVSDBでスキーマ8.8.0、JSON-RPCで試験行の書込み・読戻し成功。隔離した `netdev` 試験でOpenFlow 1.3のHello、Features Reply、Barrier Replyを受信し、`priority=0 actions=drop` をフロー統計で読戻した。実ポートは接続していない。再構築Switchでは終了後にカーネルモジュールの自動ロードを観測した（参照数0）。 |
+| OSS-B04 / カーネルdatapath | 保留。CVE-2026-139093のUbuntu正式判定と修正済みABIが確認できるまで `datapath_type=system` とカーネル側dp／port照合は未実施。上記の補助試験の成功で合格扱いにしない。 |
+
+確認した構築手順は [scripts/step07b](../../scripts/step07b)、hostap系の設定は [config/step07b](../../config/step07b)。ソース入力と依存の検証後に、試行固有ディレクトリでISOを生成し、`lab.py start <新規overlay> --nodes switch a b --bundle <ISO>` で読取り専用接続する。取得済み索引からNobleは `noble_apt.sh`、AlmaLinuxは `fetch_alma_metadata.py` と `stage_alma_transaction.py` で閉じた依存束を準備する。ゲストでは `install_deps.sh` と各ビルドスクリプトを用途別の新規ディレクトリで実行する。
+
+再構築SwitchでBridgeモジュール `bridge.ko.zst` のSHA-256は `5b69f723b1dda9a0d58701c068e78a4ddf4f1e5eda8c3c6d56cf84fe72814146`、`nf_tables.ko.zst` は `96711bc384906859cbb644b16b56677eefa4f14085e2c3abe36069477a31cdd3`。このABIでは `modinfo nf_tables_bridge` で個別モジュールを取得できなかったため、bridge familyの有効性はKconfigと実際のルール・応答で確認した。OVS補助試験後は試験用名前空間の終了と、参照数0だった `openvswitch` のアンロードを確認した。
+
+### 9.5 残件と再開条件
+
+- **OVS Kernel Datapath** — 上記CVEについて、Ubuntuの採否判定または修正が確認できる署名付きNoble ABIを待つ。候補ABIを固定できた後、`system` datapathのport・カーネルフロー・停止時挙動を07-Bの追加試行で確認する。補助試験を繰り返す場合も、モジュールの自動ロードを踏まえて同じABI条件を適用する。
+- **nftablesのbyteorder** — Noble 1.0.9-1ubuntu0.1の変更履歴では、udata非対応時のクラッシュ修正を確認した。CVE-2026-99285に対するカーネル修正は6.8.0-151.151。Ubuntuが指摘するユーザー空間側のbyteorder生成修正は当該パッケージに含まれると確認できなかった。今回の単純なbridgeルールは実測済み。幅2 byte未満のセレクターを含む本番用ルールへの採用は、対応版またはUbuntuバックポートを照合してから判断する。libmnl／libnftnlのNoble更新履歴は再ビルドで、照合範囲に該当する未修正の告知は確認できなかった。 [nftables Ubuntuソース](https://packages.ubuntu.com/source/noble-updates/nftables) · [UbuntuのCVE判定](https://ubuntu.com/security/CVE-2026-99285)
+- **実運用方式と認証統合** — Linux Bridge／OVSの最終採用は未決定。相互X.509、RFC 9190、RADIUS連携、認証結果による転送変更は後続ゲート。07-Cのサーバー取得・構築・起動は未実施。
+
+### 9.6 停止と証跡
+
+起動・停止は `lab.py`、ISO交換は `swap_bundle.py`、シリアル採取は `guest_command.py` を使用。07-Bの起動済みゲストは全試行でQMP正常停止を確認し、overlayチェーンを検査した。07-Aの基準と07-B稼働中・全停止後を比較し、リンク、アドレス、IPv4/IPv6の経路・ルールの6区分すべてが一致した。
+
+ローカル証跡の主なファイルは `run-07b-01/{build-result,probe-retry-03,ctrl-result-05}.json`、`run-07b-alma-02/{a,b}-build-evidence.json`、`run-07b-alma-02/{a,b}-ctrl-result.json`、`run-07b-alma-02/{switch-binary-results,bridge-clean-verify,ovs-kernel-module-cleanup}.json`、`run-07b-switch-02/ovs-control-result.json`。ホスト比較は `host-step07b-active` と `host-step07b-final`。署名資料、ビルドログ、生証跡、ISOとoverlayはGit除外領域に保存し、公開成果物はスクリプト・設定テンプレート、入力ハッシュ台帳、実測の要約とする。
