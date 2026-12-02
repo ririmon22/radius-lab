@@ -157,7 +157,7 @@ def wait_until(predicate, seconds):
     raise TimeoutError("condition did not become true")
 
 
-def launch(run):
+def launch(run, nodes=NODES, bundle=None):
     if not (run / "prepared.json").is_file():
         raise ValueError("run is not prepared")
     with locked(run):
@@ -166,10 +166,11 @@ def launch(run):
         runtime = Path(tempfile.mkdtemp(prefix="rlab07a-"))
         exclusive_json(run / "runtime.json", str(runtime))
         for name in NODES:
-            launch_node(run, runtime, name, run / name)
+            if name in nodes:
+                launch_node(run, runtime, name, run / name, bundle)
 
 
-def launch_node(run, runtime, name, record):
+def launch_node(run, runtime, name, record, bundle=None):
     spec = NODES[name]
     folder = run / name
     args = ["qemu-system-x86_64", "-name", f"rlab07a-{name}", "-machine", "q35,accel=kvm",
@@ -182,6 +183,8 @@ def launch_node(run, runtime, name, record):
             "-serial", "chardev:serial0",
             "-drive", f"file={folder}/disk.qcow2,if=virtio,format=qcow2",
             "-drive", f"file={folder}/seed.iso,media=cdrom,format=raw,readonly=on"]
+    if bundle is not None:
+        args += ["-drive", f"file={bundle},media=cdrom,format=raw,readonly=on"]
     for link in spec["links"]:
         link_id = link["socket"]
         endpoint = f"{runtime}/{link_id}.sock"
@@ -303,8 +306,11 @@ def main():
     setup = sub.add_parser("prepare")
     setup.add_argument("run", type=run_path)
     setup.add_argument("ledgers", type=Path, nargs=3)
-    for verb in ("start", "stop"):
-        sub.add_parser(verb).add_argument("run", type=run_path)
+    start = sub.add_parser("start")
+    start.add_argument("run", type=run_path)
+    start.add_argument("--nodes", nargs="+", choices=NODES)
+    start.add_argument("--bundle", type=run_path)
+    sub.add_parser("stop").add_argument("run", type=run_path)
     for verb in ("disconnect", "reconnect"):
         endpoint = sub.add_parser(verb)
         endpoint.add_argument("run", type=run_path)
@@ -317,7 +323,11 @@ def main():
     if args.command == "prepare":
         prepare(args.run, args.ledgers)
     elif args.command == "start":
-        launch(args.run)
+        if args.nodes and "switch" not in args.nodes:
+            parser.error("the Switch listener must be started")
+        if args.bundle and (not args.bundle.is_file() or "," in str(args.bundle)):
+            parser.error("bundle must be an existing local ISO without commas in its path")
+        launch(args.run, args.nodes or NODES, args.bundle)
     elif args.command == "stop":
         stop(args.run)
     elif args.command == "disconnect":
