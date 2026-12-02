@@ -1,6 +1,6 @@
 # Level 0 STEP 07 — 環境構築記録
 
-状態：STEP 07-A実行計画。承認待ち。読み取り専用の事前確認と公式配布案内の確認を実施。イメージ取得、スクリプト作成、VM起動、環境設定、試験は未実施。STEP 07-Bと07-Cは別ゲートとする。 [STEP 02](level0_step02_network_design.md) · [ビルド仕様](level0_build_specification.md) · [試験仕様](level0_step06_test_specification.md)
+状態：承認済みSTEP 07-Aの計画と実行記録。STEP 07-Bと07-Cは別ゲートとする。 [STEP 02](level0_step02_network_design.md) · [ビルド仕様](level0_build_specification.md) · [試験仕様](level0_step06_test_specification.md)
 
 ## 1. STEP 07-Aで構築する範囲
 
@@ -57,4 +57,108 @@ VM 4台の設定合計は5 vCPU、7 GiB RAM。作業領域は現在660 GiB空き
 | `free -h`、`df -h .` | RAM 15 GiB、利用可能12 GiB、作業ファイルシステム空き660 GiB。 |
 | `test -c /dev/kvm` | 通常サンドボックスではデバイスなし。STEP 01のホスト側KVM調査を根拠にA1で再確認する。 |
 
-判定：承認待ち。成果物の構築・実測欄は実行後に追記する。
+後続の実測と判定は6節以降。
+
+## 6. 実行手順と配布物台帳
+
+実行日：2026-12-02〜03 JST。承認済みの操作をhomelabで実行した。スクリプトは [scripts/step07a](../../scripts/step07a)、設定テンプレートは [config/step07a](../../config/step07a)。ホストで既存のPython 3.11以上、QEMU、qemu-img、curl、GnuPG、cloud-localds、OpenSSL CLI、tcpdump、iproute2を使う。専用保存領域 `.radius-lab-local/` はGit除外を確認済み。設定テンプレートのプレースホルダだけを追跡し、書き込んだNoCloud媒体やコンソール認証情報は同領域に保管する。
+
+| 配布物 | SHA-256 | 配布元署名の記録 |
+|---|---|---|
+| AlmaLinux 8 Generic Cloud x86_64（2026-11-23版と同じダイジェスト） | `5c3f62b9649fd5649faaaa204c763d0ce671ba7a3012168f73a20df7a219d9c2` | AlmaLinux OS 8 #2 `BC5EDDCADF502C077F1582882AE81E8ACED7258B`、2026-11-23、検証成功。 [AlmaLinux公式鍵](https://almalinux.org/security/) |
+| Ubuntu 24.04 Noble amd64 release 20261017 | `04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94` | Ubuntu cloud image keyring `D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81`、2026-10-17、検証成功。 [公式配布](https://cloud-images.ubuntu.com/releases/noble/release/) |
+| Ubuntu 22.04 Jammy amd64 release 20261109 | `77d19e53656f87c95f1f6c6be59c789083b3f77fa08f9d88011ee04085c61f87` | 同Ubuntu鍵、マニフェスト署名2026-11-14、検証成功。 [公式配布](https://cloud-images.ubuntu.com/releases/jammy/release/) |
+
+取得URL、署名URL、サイズ、GnuPGステータスは各ローカル `verified.json` に保存。公式配布のURLが更新された場合、既存の検証済み集合を再利用するか、別集合に取得して署名とハッシュを新たに照合する。初回のAlmaLinux検証は鍵ファイルに旧鍵・現行鍵が併存し、単一旧鍵の想定と合わず停止した。公式資料で照合した現行鍵だけを検証用鍵束から選ぶように修正し、新しい取得ディレクトリで検証した。
+
+### 再実行例
+
+新規ディレクトリ名を選び、実行前に `git check-ignore` で保存先を確認する。QEMU、ホストネットワークの読取り、ホストの専用Unixソケット操作はサンドボックス外の現ユーザーで実施した。シリアルの疎通測定で使うsudoは各専用ゲストの中でだけ使用した。
+
+```sh
+umask 077
+mkdir -p .radius-lab-local
+mkdir .radius-lab-local/images-new .radius-lab-local/host-new
+python3 scripts/step07a/host_network.py .radius-lab-local/host-new before
+python3 scripts/step07a/fetch_images.py .radius-lab-local/images-new alma
+python3 scripts/step07a/fetch_images.py .radius-lab-local/images-new noble
+python3 scripts/step07a/fetch_images.py .radius-lab-local/images-new jammy
+python3 scripts/step07a/lab.py prepare .radius-lab-local/run-new \
+  .radius-lab-local/images-new/alma/verified.json \
+  .radius-lab-local/images-new/noble/verified.json \
+  .radius-lab-local/images-new/jammy/verified.json
+python3 scripts/step07a/lab.py start .radius-lab-local/run-new
+python3 scripts/step07a/verify.py .radius-lab-local/run-new .radius-lab-local/run-new/verification.json
+python3 scripts/step07a/socket_cycle.py .radius-lab-local/run-new socket-cycle-01
+python3 scripts/step07a/check_time.py .radius-lab-local/run-new .radius-lab-local/run-new/time-check.json --correct-guests
+python3 scripts/step07a/host_network.py .radius-lab-local/host-new after
+python3 scripts/step07a/lab.py stop .radius-lab-local/run-new
+python3 scripts/step07a/capture_summary.py .radius-lab-local/run-new
+python3 scripts/step07a/lab.py restore .radius-lab-local/run-new .radius-lab-local/restore-new
+python3 scripts/step07a/lab.py start .radius-lab-local/restore-new
+python3 scripts/step07a/verify.py .radius-lab-local/restore-new .radius-lab-local/restore-new/verification.json
+python3 scripts/step07a/check_time.py .radius-lab-local/restore-new .radius-lab-local/restore-new/time-check.json --correct-guests
+python3 scripts/step07a/lab.py stop .radius-lab-local/restore-new
+```
+
+手動接続は `python3 scripts/step07a/console.py .radius-lab-local/run-new switch`。対象は `switch`、`a`、`b`、`radius`。端末側の切離しはCtrl-]。自動測定と同時に同じシリアルへ接続しない。起動した実行引数はVM別 `qemu-command.json`、ゲストの操作命令と終了コードは `verification.json`、補正前後の時刻は `time-check.json`、実切断は `socket-cycle.json` に保存する。イメージ等とともにローカル保存とし、公開するのは集計と必要なハッシュ。
+
+### 実行記録
+
+| 操作 | コマンド・目的 | 結果、問題と対応 |
+|---|---|---|
+| ホスト基準採取 | `ip -j link/addr/route/rule show`（IPv4、IPv6の全経路）、KVM API照会、`timedatectl show -p NTPSynchronized` | KVM API 12、ホストNTP同期yes、試験prefixと重なる既存経路0。生の構成はローカル。 |
+| 取得と初期化 | `fetch_images.py`、`lab.py prepare` 内の `qemu-img info/create/resize` と `cloud-localds` | 異なるoverlayとノード別初期化媒体を作成。取得障害と修正は台帳下に記載。 |
+| 実起動 | `lab.py start` のKVM明示起動。Switchを先に起動し、3ソケットの待受けを確認してからクライアント起動 | 4台で `query-kvm` のpresent/enabledがtrue、QMP状態running。 |
+| シリアルとフレーム | `verify.py` のローカルUnix接続とシリアルログイン、`ping -I`、QMP `set_link` | 通常サンドボックスはUnixソケット接続を拒否。承認付きホスト実行で復旧。シリアル出力のプロンプト混入とCRだけの改行に対応。AlmaLinuxの非特権 `ping -I` は拒否されたため、専用ゲスト内の診断権限で再実行。 |
+| 実ソケット断 | `socket_cycle.py`、AのQMP `system_powerdown` と新プロセス起動 | Switchで `NETDEV_STREAM_DISCONNECTED` と `NETDEV_STREAM_CONNECTED` を取得。carrier単独では断を観測できなかった。 |
+| 停止とpcap | `lab.py stop`（QMP `system_powerdown`）、`capture_summary.py` 内の `tcpdump -nn -r` | 初回4台の正常停止と3 pcapの解析に成功。 |
+
+## 7. 基盤試験の実測
+
+初回の比較対象は `run-07a-01`。QEMUは10.2.1、デバイスはvirtio。RSSは稼働中のQEMUプロセスのRSSで共有ページを含む。CPUは `ps` のプロセス生存期間平均で、負荷上限やゲスト性能を表す値として扱わない。
+
+| VM | 起動OS／カーネル | KVM・シリアル | RSS (KiB) ／ CPU (%) ／スレッド | overlay割当 (bytes) |
+|---|---|---|---|---|
+| Switch | Ubuntu 24.04.5 LTS／6.8.0-147-generic | enabled、ログイン・命令成功 | 666036／12.7／8 | 68820992 |
+| A | AlmaLinux 8.10／4.18.0-553.187.1.el8_10.x86_64 | enabled、ログイン・命令成功 | 613284／12.0／5 | 24387584 |
+| B | AlmaLinux 8.10／4.18.0-553.187.1.el8_10.x86_64 | enabled、ログイン・命令成功 | 646888／12.5／5 | 24387584 |
+| RADIUS | Ubuntu 22.04.5 LTS／5.15.0-203-generic | enabled、ログイン・命令成功 | 959464／5.0／6 | 120659968 |
+
+同時稼働時のホストMemAvailableは10378516 KiB、Swap使用3936 KiB、load averageは約1.17／1.12／1.01。構成は合計5 vCPU／7 GiB。
+
+| 独立リンク | ICMP両方向の正対照 | pcap全フレーム／所属外の既知MACを送信元とするフレーム | 停止後pcapのSHA-256 |
+|---|---|---|---|
+| A–S | 各方向2送信・2受信 | 90／0 | `88280ccf7fdfb5770d1f7824d8855dc8d1b2ceaae7746f8d77cac83eb27538d4` |
+| B–S | 各方向2送信・2受信 | 49／0 | `104cd706e2559839687d572e7c1f3cd6d7dd6a08b53399e59f8511b8ed9946c4` |
+| S–R | 各方向2送信・2受信 | 40／0 | `33f121d27f7dd466627d523dff06ed6c3d7bbcc8c2e03a23110c51a777b4b3c6` |
+
+A→BとB→Aは、通常のARP解決と、相手MACを指定してARP解決を省くユニキャストの両条件で応答0。送信側pcapにはフレームがあり、対向リンクに送信元MACは出現しなかった。4 VMの専用NICとloopback、IPv4・IPv6のデフォルト経路なし、転送フラグ0を確認した。これは配線の隔離試験で、認証状態によるSwitch転送制御の合否は後続で測定する。
+
+QMPによるA側Switch NICの操作でSwitch carrierは **1→0→1**、A側は1→1→1。リンクdown中に応答0、up後に2/2。A VMの停止・再起動による実ソケット断ではSwitch carrierは **1→1→1**、切断接続イベントを取得し、Switch→Aの応答は **2/2→0/2→2/2**。後続の認可解除をcarrier単独で設計できないため、QMP streamイベントなどの検知方法は後続レビューで扱う。
+
+ホストの構成は起動前を基準に、4台稼働時と全試行の停止後を比較した。両時点ともIPv4/IPv6経路・ルール、リンク、アドレスの6区分の正規化SHA-256がすべて一致した。正規化ではアドレス寿命、経路残り寿命等の観測値を除外し、設定値とメンバー構成を比較した。生データと比較結果はローカルの `host-20261202`、`host-final` に保管。
+
+### A6 時刻・保存・復元
+
+ゲストの `date -u` をホスト時刻で挟んだ4サンプルから各ゲストの最短往復サンプルを選び、差の区間を求めた。VM間は各区間の全体幅、対ホストは区間端点の最大絶対値。いずれも逐次測定から得た上限で、表は ms。
+
+| 試行 | 補正前 VM間／対ホスト | 補正直後 VM間／対ホスト | 5秒後 VM間／対ホスト |
+|---|---:|---:|---:|
+| 初回 `run-07a-01` 起動時 | 865.02／693.99 | — | — |
+| 再試験 `run-07a-02` | 1646.88／1243.96 | 15.81／22.93 | 16.82／22.85 |
+| 再試験原本からの復元 `run-07a-restore-02` | 431.49／732.81 | 12.56／20.30 | 12.90／20.33 |
+| 初回原本からの復元 `run-07a-restore-03` | 349.43／829.65 | 14.53／23.07 | 15.83／22.82 |
+
+起動時の自動同期では暫定基準100 msを満たさなかった。ホストのUTCを基準に4ゲスト内で時刻を補正すると、再試験・復元とも補正直後と5秒後に基準を満たした。長時間のドリフトと継続同期は未測定。証明書やOCSPの時刻に依存する試験は、試験開始前に再測定して基準を確認する。
+
+初回の復元は4台のQMP起動まで成功し、Switchのシリアルと正常停止の待ちがタイムアウトした。別コピーにシリアル出力を保存して、Switchが `systemd-networkd-wait-online` を待ち、cloud-init完了まで約139秒かかることを確認した。シリアル待ちを120秒から300秒、正常停止待ちを60秒から180秒へ拡張した。初回復元コピーも待機後の正常停止で回収した。
+
+正常停止済みの初回原本を別ディレクトリへ復元し、qcow2チェーンとコピー時のSHA-256を照合。復元先4台でKVM、仮想シリアル、各NoCloud instance-id、3本のリンクの双方向通信、A/B間の隔離を再確認した。復元後も原本のoverlayと署名検証済みベースのSHA-256が一致した。ゲストOSを再起動して停止時のディスク状態から復旧できることを確認し、復元先もQMPで正常停止した。シリアル起動ログとoverlayはローカル保管。
+
+### レビュー対象
+
+- A1〜A5はホスト権限、配布物、イメージ、起動・制御、配線の各確認を実施済み。A6の停止・保存・復元は成功し、時刻は補正した試行で100 ms以内を確認した。
+- Unix Socketの実断ではSwitch carrierが維持された。今後の失効トリガーに使うQMPイベントや監視方法はレビュー対象。
+- ゲスト時刻の起動時ずれを踏まえ、継続同期と時刻保証の方法は未決定。
+- 07-Bの共通OSS構築と07-CのRADIUS実現性試験は未着手。
