@@ -184,3 +184,166 @@ SupplicantとEAP Server双方の実装変更が必要な可能性が高い。選
 - TCG TPM 2.0 Library Specification
 
 本資料は設計候補整理であり、規格適合性・製品の併用可否・OSSの固定バージョンでの実動作を確認した結果ではない。
+
+## 8. 接続ポリシーの扱い（設計検討・未決定）
+
+### 8.1 責務の分離
+
+| 種別 | 判定対象 | 担当候補 | 根拠 |
+|---|---|---|---|
+| デバイス認証 | 証明書・認証セッションの正当性 | EAP Server / RADIUS | RFC 9190 |
+| Evidence評価ポリシー | 署名、nonce、測定値、Reference Values | Verifier | RFC 9334 §4, §8 |
+| 共通接続認可ポリシー | 認証結果とAttestation Resultを評価 | Relying Party（RADIUS側に配置する案） | RFC 9334 §4, §8 |
+| 個別端末間接続ポリシー | AとBの組み合わせの許否 | 独自ポリシー管理 | システム固有の候補 |
+| 転送強制 | 許可/隔離状態に従う実パケットの転送 | Switch | ACL/VLAN/フィルタ等の実装候補 |
+
+RFC 9334は論理的な役割を定義するものであり、RADIUSにRelying Partyを実装することやSwitch制御方式を規定しているわけではない。
+
+### 8.2 共通認可と個別ポリシーの比較
+
+| 観点 | 全端末共通認可 | 個別端末間ポリシー |
+|---|---|---|
+| 一般通信 | 認証・健全性確認済み端末同士はすべて許可 | 両端末の認可に加え組み合わせを判定 |
+| ポリシーの管理 | 共通ルールと許可/隔離プロファイル | 端末・グループ間の許可関係を追加管理 |
+| 状態管理 | 端末・セッション単位で必要 | 同左 |
+| Attestationとの結合 | 可能 | 可能 |
+| 実現候補 | 共通Role、VLAN、ACL、許可済みIF集合 | ACL、OpenFlow、独自ルール管理 |
+| 注意 | 共通の認可条件と端末別期待値は別物 | ポリシー更新権限・整合性も設計が必要 |
+
+現時点の要求候補：RADIUS認証とAttestationが成功し、必要なMACsec保護が成立した端末は相互通信できること。個別ポリシーの要否は未決定。端末が増えても共通ルールを個別作成する必要はないが、各認証セッションの状態、鍵、Evidenceとの結合、許可プロファイルの適用は個別管理する。
+
+### 8.3 Attestation実施時点との関係
+
+| 状態 | A: MKA前 | B: MACsec後 | C: EAP内 |
+|---|---|---|---|
+| 未認証 | EAP等のみ | EAP等のみ | EAP内の認証・Evidence交換 |
+| 健全性未確認 | MACsec前の限定経路、MKA保留 | MACsec確立、Verifier向け限定転送 | EAP完了・鍵素材配送を保留 |
+| 健全性確認成功 | MKA、MACsec確立後に一般通信許可 | 転送認可変更 | 最終EAP成功、MKA、MACsec確立後に許可 |
+| 健全性失敗/不明 | 一般通信禁止 | 一般通信禁止 | Access-Reject等、一般通信禁止 |
+
+MACsec導入済みの構成を対象とする。EAPOL/MKPDUの必要な制御通信と一般データを区別する。VLANは必須ではない。方式Aの限定経路には独立した保護が必要。方式Bでは同じMACsecリンクで限定通信と一般通信を保護するが、Switch復号後とVerifierまでの経路は別途保護を設計する。方式Cは通常のEAP-TLSそのままでは実現を保証できない。
+
+### 8.4 共通認可方式の論理シーケンス例（方式B）
+
+```mermaid
+sequenceDiagram
+    participant A as Supplicant A
+    participant S as Switch
+    participant B as Supplicant B
+    participant R as RADIUS / Relying Party
+    participant V as Verifier
+    Note over S: 初期状態は全端末の一般転送拒否
+    A<<->>S: EAPOL / MKA
+    S<<->>R: AのEAP-TLS認証・鍵素材配送
+    Note over A,S: AのMACsec確立・限定転送
+    B<<->>S: EAPOL / MKA
+    S<<->>R: Bの独立したEAP-TLS認証・鍵素材配送
+    Note over S,B: BのMACsec確立・限定転送
+    A<<->>V: Challenge / Evidence（Switch経由）
+    V->>R: AのAttestation Result
+    R->>R: 共通認可条件をAに適用
+    R->>S: Aの認可結果・セッション識別
+    S->>S: Aを許可状態に変更
+    A->>S: B宛て一般通信
+    S->>S: B未認可のため遮断
+    B<<->>V: Challenge / Evidence（Switch経由）
+    V->>R: BのAttestation Result
+    R->>R: 共通認可条件をBに適用
+    R->>S: Bの認可結果・セッション識別
+    S->>S: Bを許可状態に変更
+    A->>S: MACsec保護された一般通信
+    S->>S: 復号・送受信双方の認可確認・再暗号化
+    S->>B: MACsec保護された一般通信
+```
+
+図は論理的な状態遷移例であり、EAPとMKAの厳密なパケット順序は第3節に従う。RADIUS/Verifierからの通知方式・適用完了確認は未選定。A/Bの両方向、ブロードキャスト、未知ユニキャスト、マルチキャストも未認可端末への漏えいを防止する必要がある。
+
+### 8.5 Switch実現方式候補と設計根拠
+
+| 方式 | 共通ルール適用方法 | 根拠資料 | 未確認事項 |
+|---|---|---|---|
+| 市販Switch / Dynamic VLAN | 許可・隔離VLANへの割当 | RFC 3580 §3.31 | MACsecとの併用、隔離端末同士の遮断、IP変更、再認証 |
+| 市販Switch / ACL・Role | 共通ACL/Roleをセッションへ適用 | 製品固有仕様 | 双方向制御、ACL変更時のSA維持、CoAで変更可能な属性 |
+| RADIUS CoA | 既存セッションの認可変更通知 | RFC 5176 | NAS側対応、セッション識別、ACK/NAK、再認証の要否 |
+| Linux Bridge + nftables | MACsec論理IFの許可集合と限定転送 | nftables Bridge filtering | bridge/input/output/forward経路、管理経路、原子的更新 |
+| OVS + OpenFlow | 入出力ポート等を使うフロー制御 | ovs-fields(7) | フラッディング制御、既存フロー削除、コントローラ停止時挙動 |
+
+VLANを割り当てるだけでは隔離VLAN内の端末間通信を必ずしも防止できない。CoAに対応するだけではMACsec維持中のACL変更を保証できない。市販機種・ファームウェア・ライセンスごとに同時利用を確認する。自作Switchでもルール実装の成功を仮定しない。
+
+## 9. エビデンス取得計画（試験未実施）
+
+### 9.1 規格・実装根拠
+
+| ID | 公式資料 | 根拠にできる範囲 |
+|---|---|---|
+| REF-01 | [RFC 9334](https://www.rfc-editor.org/rfc/rfc9334.html) | VerifierとRelying Party、評価ポリシーの責務 |
+| REF-02 | [RFC 3580 §3.31](https://www.rfc-editor.org/rfc/rfc3580.html#section-3.31) | 802.1XでのRADIUS VLAN割当の指針 |
+| REF-03 | [RFC 5176](https://datatracker.ietf.org/doc/html/rfc5176) | CoA/Disconnect、動的認可のプロトコル（製品でのACL変更やSA維持保証ではない） |
+| REF-04 | [Cisco Catalyst 9300 IOS XE 26.x eEdge integration with MACsec](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/26-x/configuration_guide/sec/b_26x_sec_9300_cg/eEdge_integration_with_MACsec.html) | 市販Switchの端末側MACsec/MKA機能の調査起点 |
+| REF-05 | [Cisco Catalyst 9300 IOS XE 17.12 RADIUS configuration](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-12/configuration_guide/sec/b_1712_sec_9300_cg/configuring_radius.html) | CoA機能・既存セッション等の条件。REF-04とは版が異なり同時利用の証明にはならない |
+| REF-06 | [nftables Bridge filtering](https://wiki.nftables.org/wiki-nftables/index.php?title=Bridge_filtering) | Linux Bridgeでのフィルタリング |
+| REF-07 | [Open vSwitch ovs-fields(7)](https://www.openvswitch.org/support/dist-docs/ovs-fields.7.html) | OpenFlow/OVSで利用するパケットフィールド |
+
+確認日：2026-12-02。REF-03はRFC番号と参照先を記載したが本文の取得に失敗したため、節ごとの精査は未完了。他資料は公開ページの該当内容を確認。採用版の仕様・ソース・設定値の照合は別途実施する。IEEE/DMTF/TCGの条項番号は未照合であり推定記載しない。
+
+### 9.2 取得対象
+
+| 観測位置 | 取得証跡 | 確認内容 |
+|---|---|---|
+| Supplicant A/B | アプリログ、wpa_supplicantイベント、送受信結果 | 認証結果、送信要求、実受信、セッション |
+| 物理リンクA/B | pcap（EAPOL/RADIUS経路は別観測、MKA、MACsec EtherType 0x88e5） | 順序、暗号化フラグ、平文一般通信の有無 |
+| MACsec論理IF | 必要最小限のpcap、SA状態・統計 | Tx/Rx SA、PN、復号後の転送対象 |
+| RADIUS | Access-Accept/Reject、認証ID、認可判定ログ | 判定根拠・セッション、鍵属性の存在のみ |
+| Verifier | nonce、Evidence識別子/ハッシュ、測定値照合・署名検証結果、Result ID | 鮮度、正当性、期待値版、結果との結合 |
+| Switch | ポート/Role/VLAN/ACL・フロー状態、許可/拒否カウンタ、更新時刻 | 転送強制、適用成功/失敗、SA維持 |
+| RADIUS-Switch管理経路 | 認可通知/応答（CoA採用時はACK/NAK等） | 対象セッション、通知と適用完了の差 |
+
+Linuxでの診断候補：ip macsec show、ip -s macsec show、nft list ruleset、ovs-ofctl dump-flows。市販Switchでは採用機種のshowコマンド/監視APIを使用する。診断CLIは通常運用の自作C制御と区別する。
+
+### 9.3 試験マトリクス
+
+| 試験ID | 条件・操作 | 合格条件 | 必須証跡 |
+|---|---|---|---|
+| AT-01 | 方式Aで認証成功・検証保留 | MKA開始/SA登録なし、限定通信のみ | EAP/MKA pcap、SA状態、Verifier通信結果 |
+| AT-02 | 方式Bで認証成功・検証保留 | MACsec成立、Verifier通信可、一般通信不可 | SA、両物理リンクpcap、転送拒否カウンタ |
+| AT-03 | 方式Cで検証保留 | 最終Accept/EAP-Success・鍵素材配送なし | EAP/RADIUS pcap、サーバログ |
+| AT-04 | 各方式で検証失敗・タイムアウト | 一般通信不可、方式ごとの鍵状態を維持/抑止 | 判定ログ、SA状態、送受信ログ |
+| AT-05 | A/Bとも認証・検証成功 | 双方向一般通信可、MACsec使用時は平文迂回なし | 両端の送受信、物理pcap、SA統計 |
+| POL-01 | Aのみ認可、B未認可 | A→B、B→Aとも一般通信不可 | 送信実績、受信側pcap、拒否カウンタ |
+| POL-02 | Bの検証成功後、共通認可へ遷移 | 個別ペア登録なしにA/B双方向通信可 | 共通ルール設定、セッション状態、通信結果 |
+| POL-03 | Bの認証または検証失敗 | Bの一般通信拒否、Aの既存認可に誤影響なし | 両端状態・判定・遮断結果 |
+| POL-04 | B宛てbroadcast/multicast/未知unicast、IPv4/IPv6/ARP等 | 未認可Bへの一般データ漏えいなし（必要な限定制御通信は別定義） | 送受信pcap、ルールとカウンタ |
+| POL-05 | 平文一般フレーム送信 | 保護必須リンクで一般転送拒否 | 物理/論理IFpcap、受信側pcap |
+| POL-06 | 別端末/旧セッションの検証結果を入力 | 認可されない | セッション紐付け失敗ログ、遮断 |
+| POL-07 | 認可更新失敗・通知欠落・再接続 | 未確認状態で許可しない | 通知/応答、実ルール、通信結果 |
+| POL-08 | 認可変更の前後で連続送信 | 許可前・遮断後の漏えいなし、変更遅延を測定 | 時刻付き連続送受信、ルール更新、pcap |
+| POL-09 | MACsec確立済み状態でACL/Role変更 | 一般通信条件を満たし、SA維持/再確立の実挙動を記録 | 更新前後SA/SCI/PN、MKA pcap、通信中断時間 |
+| POL-10 | 個別ポリシー方式を選ぶ場合のみA-B拒否条件設定 | 両者認可済みでも指定組み合わせを拒否 | ポリシー版、適用ルール、正負疎通 |
+
+各方式・採用機能に対応する試験のみ実施する。未採用はN/Aと理由を記録する。遮断遅延の許容値は要求仕様で別途定義する。送信失敗やping失敗だけではSwitchが遮断した証明にならないため、送信側・受信側・Switchカウンタを突き合わせる。
+
+### 9.4 保存形式・再現性
+
+保存先候補（未作成）：
+
+```text
+evidence/<run-id>/<test-id>/
+  manifest.md
+  supplicant-a.log
+  supplicant-b.log
+  radius.log
+  verifier.log
+  switch-before.txt
+  switch-after.txt
+  link-a.pcapng
+  link-b.pcapng
+  result.md
+  SHA256SUMS
+```
+
+manifestには試験ID、実施日UTC/時差、時刻同期状態、機器型番・firmware、OS/Kernel、OSS版/commit、設定ハッシュ、ポリシー版、匿名化端末ID、認証セッションID、Result ID、採取位置・フィルタ・開始終了時刻を記録する。ログ相関用IDは実装に応じて定義し、RADIUS Identifier単体を永続セッション識別子にしない。resultには期待値、実測値、PASS/FAIL/N/A/未実施、根拠ファイルと該当パケット番号/ログ行、制約を記録する。
+
+秘密鍵、MSK/CAK/ICK/KEK/SAK、RADIUS共有秘密、復号用鍵をログやGitに登録しない。RADIUS pcapや復号後pcap、Evidenceには機密情報が含まれ得るためアクセス制御された保存先に保管し、Gitには匿名化した証跡概要・ハッシュ・参照先を残す。生データのGit登録は既定としない。
+
+**現時点では全試験未実施。共通認可/個別ポリシー、A/B/C、VLAN/ACL、Switch製品、CoA採用は未決定。既存要求・Level定義は変更しない。**
+
