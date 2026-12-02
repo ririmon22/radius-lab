@@ -162,3 +162,41 @@ QMPによるA側Switch NICの操作でSwitch carrierは **1→0→1**、A側は1
 - Unix Socketの実断ではSwitch carrierが維持された。今後の失効トリガーに使うQMPイベントや監視方法はレビュー対象。
 - ゲスト時刻の起動時ずれを踏まえ、継続同期と時刻保証の方法は未決定。
 - 07-Bの共通OSS構築と07-CのRADIUS実現性試験は未着手。
+
+## 8. STEP 07-B 共通OSS構築計画（承認待ち）
+
+公式情報の照合日 2026-12-03。以下はビルド対象の候補。環境への取得、依存導入、ビルド、実行は承認後に行う。A/BはAlmaLinux 8、SwitchはUbuntu 24.04の07-A停止済み原本から新規overlayを作る。RADIUSのゲスト構築と採用は07-Cで審議する。
+
+### 8.1 配布物管理台帳の候補
+
+| OSS・配置 | 候補版と修正状況 | 取得・署名・SHA-256 |
+|---|---|---|
+| wpa_supplicant／A/B | 上流2.12。公式配布一覧にSupplicant 2.12.1は確認できなかった。上流2026-1〜4を固定ソースと照合し、該当する未修正項目は公式パッチ適用または検証済み配布修正版を再提示する。無線・P2P・meshの無効化は露出評価に記録する。 | 公式の2.12 tar.gzと.asc。鍵の主指紋・署名・SHAは固定待ち。 [公式配布](https://www.w1.fi/releases/) · [上流勧告](https://w1.fi/security/) |
+| hostapd／Switch | 上流2.12.1。外部RADIUSクライアントの2024-1、2026-5を受入の重点とし、修正差分が使用ソースにあることを確認する。 | 公式tar.gzと.asc。既存照合値 `994bfae6b4277401eb34a605c8183505408ee85eda4d9648366a4300aa04931c`。採用時に鍵指紋と署名を再検証。 [公式配布](https://www.w1.fi/releases/) · [2026-5](https://w1.fi/security/2026-5/) |
+| OpenSSL／A/BとSwitch | 専用3.5.10 LTSを第一候補。上流は2026-12-01付でTLS 1.3 key-shareのCVE-2026-35190、X.509 CRL関連のCVE-2026-121482等の修正を公表。各OSの配布版は修正バックポートとTLS機能の照合後の比較候補。 | 公式tar.gz・PGP・SHA256。ダイジェストと鍵指紋の固定待ち。 [公式配布](https://www.openssl-library.org/source/) · [修正一覧](https://www.openssl-library.org/news/vulnerabilities-3.5/index.html) |
+| Linux Bridge／Switch | Noble GAの6.8.0-147.147（07-Aで起動したABI）を比較基準。署名付き更新内で稼働カーネル・同ABIのmodulesをそろえる。Bridgeとnf_tablesのUbuntu修正状況はABI決定前に照合する。 | Ubuntu署名付きアーカイブ。image、modules、必要なmodules-extraのSHA個別固定待ち。 [Nobleパッケージ](https://packages.ubuntu.com/search?keywords=linux-image-generic&suite=noble) · [Ubuntu CVE](https://ubuntu.com/security/cves) |
+| nftables／Switch | Noble 1.0.9-1ubuntu0.1。配布パッチとbuild-depsを再現し、nft CLIとlibnftablesを同一版で生成する。修正状況はUbuntu changelogとUSNで照合待ち。 | Ubuntu署名付きアーカイブのSourcesと.dsc、orig／debian tar。SHA固定待ち。 [公式ソースと依存](https://packages.ubuntu.com/source/noble-updates/nftables) |
+| libmnl／Switch | Noble 1.0.5-2build1。Netlinkソケットとメッセージ処理に使用。Ubuntu changelogと上流の修正照合待ち。 | Ubuntu署名付きアーカイブ内の同版ソース・依存。SHA固定待ち。 [パッケージ](https://packages.ubuntu.com/noble/libmnl-dev) |
+| libnftnl／Switch | Noble 1.2.6-2build1。nf_tablesオブジェクトの組立・解析とnftablesの依存。上流1.2.6の既存SHAはビルド仕様参照。Ubuntuのパッチを含む入力は別個に照合する。 | Ubuntu署名付きアーカイブ内の同版ソース・依存。SHA固定待ち。 [パッケージ](https://packages.ubuntu.com/noble/libnftnl11) |
+| Open vSwitch／Switch | 公式LTS 3.7.1を第一候補、既存APIとの比較に3.3.9。両版はCVE-2026-34956修正を含む。カーネルdatapathは上記Nobleのin-treeモジュールを使用し、CVE-2026-139093のNoble判定が確認時点で評価待ちのため、採用前に再照合し未解決なら隔離検証可否を提示する。 | 上流の署名付きタグを検証し、検証済みコミットから生成するソースのSHA-256を固定する。リリースtarballで代替する場合はタグとの対応と信頼根拠を確認。 [公式配布](https://www.openvswitch.org/download/) · [修正告知](https://mail.openvswitch.org/pipermail/ovs-announce/2026-March/000392.html) · [Ubuntuカーネル判定](https://ubuntu.com/security/CVE-2026-139093) · [上流の署名手順](https://docs.openvswitch.org/en/latest/internals/release-process/) |
+
+確定台帳はノード、配布元・suite、対象版・アーキテクチャ、ファイル、取得日時、検証鍵の主・署名鍵指紋、検証結果、SHA-256、修正根拠と未解決項目、依存の固定版、ビルド引数、出力ハッシュを記録する。Ubuntuは署名済みInReleaseからSources／Packages、各ファイルのSHA-256まで鎖を検証する。AlmaLinuxの依存は公式リポジトリの検証済みメタデータで版を固定し、RPM署名と各SHAを検証する。照合に失敗した物や未解決の修正判定が残る物は採用保留とする。
+
+### 8.2 取得経路・権限とビルド
+
+1. **推奨する取得経路** — ホストの既存HTTPS経路を現ユーザーで使い、公式配布先・署名資料と閉包化した依存一式を専用Git除外領域へ格納する。ホストにパッケージを導入せず、検証したbundleを読取り専用ISOで新規overlayへ渡す。VMに追加NIC・デフォルト経路・外部DNSを設けず、RADIUS専用リンクも外部へ接続しない。外部に見える通信はホストからの公式配布物取得に限る。ゲスト内での依存導入・kernel/module・試験用network namespaceの操作に専用ゲストの管理権限を使う。
+2. **代替案** — 依存解決をオフラインで閉包化できない場合、L2試験リンクを持たない使い捨て取得VMに限り、QEMU user networkingで公式HTTPSへ接続する案を別途審議する。取得成果物は検証済みISOで渡し、取得VMと試験VMを同時接続しない。既存ホストネットワーク設定、NATルール、標準OpenSSLは変更しない。
+3. **A/B・Switch共通** — 既存gcc/makeとゲスト由来の不足依存を使用。OpenSSLはPerl、C、makeで `Configure linux-x86_64 shared --prefix=<専用prefix> --openssldir=<専用設定dir> --libdir=lib`。ビルド・テスト後、成果物専用prefixへ導入。hostap系は `CONFIG_DRIVER_WIRED=y`、`CONFIG_CTRL_IFACE=y`（Unix）を固定し、Supplicantは `CONFIG_IEEE8021X_EAPOL=y`、`CONFIG_EAP_TLS=y`、`CONFIG_TLS=openssl` と `CONFIG_EAP_TLSV1_3=y` の固定版での有効性を確認する。hostapdは外部RADIUSクライアントを含め、組込みEAPサーバーを無効とする構成。必要なバイナリだけ専用prefixのOpenSSLに動的リンクし、ゲスト全体のローダ設定は変更しない。 [OpenSSL固定版ビルド資料](https://github.com/openssl/openssl/blob/openssl-3.5.10/INSTALL.md) · [hostap配布ソース](https://www.w1.fi/releases/)
+4. **Switch方式A** — kernelはUbuntu検証済みimage・moduleを用い、`CONFIG_BRIDGE`、`CONFIG_NF_TABLES`、`CONFIG_NF_TABLES_BRIDGE`、module ABIを確認する。ビルド対象はlibmnl → libnftnl → nftables。配布ソースの `debian/rules` とbuild-depsを使用し、生成物は専用領域へ展開。Autotools、pkg-config、libedit、GMP、JSON/Jansson、xtables等の実依存と有効オプションをログに固定する。 [Netfilter公式](https://www.netfilter.org/projects/nftables/) · [Ubuntuソース](https://packages.ubuntu.com/source/noble-updates/nftables)
+5. **Switch方式B** — `ovsdb-server`、`ovs-vswitchd`、診断ユーティリティを同一ソースでビルド。署名タグ経路はAutoconf、Automake、libtool、C、make、Pythonを含む。候補は専用prefix、DPDK無効、`datapath_type=system`、オフロード無効、OpenFlow 1.3。SSLビルドとlibcap-ngの実依存はconfigure結果で確認する。診断は閉じた名前空間と専用Unixソケット、専用DBを使う。 [OVS固定版ビルド資料](https://github.com/openvswitch/ovs/blob/v3.7.1/Documentation/intro/install/general.rst)
+
+### 8.3 構築後の受入確認
+
+| ID | 確認方法と予定証跡 |
+|---|---|
+| OSS-B01 | 各ビルド・テストの終了値、実行ファイルの版、ELF NEEDEDとプロセスの実マップ、OpenSSLの設定・provider・実ファイルSHAを照合。kernelは配布版、module ABI、起動後の機能で判定する。 |
+| OSS-B02 | A/Bの有線SupplicantとSwitchの有線hostapdを専用環境で起動し、登録ドライバとソケット所有権を確認。同版のwpa_ctrl APIで `open/PING/STATUS/attach/detach/close` を検証する。TLS 1.3のビルド機能と選択suiteを汎用のローカルTLS fixtureで確認する。EAP-TLS 1.3の相互運用とRFC 9190の合否は07-C以降。TLS 1.2自動フォールバックは禁止。 |
+| OSS-B03 | ゲスト内専用namespaceで一時Bridgeとvethを作成し、`NETLINK_ROUTE` のリンク通知・読戻し、`NETLINK_NETFILTER` のbridge familyテーブルの追加・ACK・dump・削除を確認。libmnl/libnftnl経由の応答、nftの読戻し、転送カウンタを採取する。 |
+| OSS-B04 | 別の専用環境で `system` datapathを作成し、カーネル側dp/portとOVSDBの実状態を照合。専用UnixソケットでOVSDB JSON-RPCスキーマ参照と試験トランザクション、OpenFlow 1.3 Hello／Features／Barrierとフロー統計を確認する。初期dropを確認し終了後にnamespaceとDB・ソケットを回収する。 |
+
+承認後にビルドスクリプト・設定テンプレートを追加し、以上の結果を実測で記録する。方式A/Bを共通条件で比較し、最終採用は別途レビューする。次のゲートは候補版・取得経路・専用ゲストへの依存導入と試験権限の承認。
