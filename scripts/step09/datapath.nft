@@ -1,0 +1,29 @@
+table bridge rlab09 {
+    set authorized_ports {
+        type ifname . ifname
+        flags timeout
+        timeout 3s
+    }
+    counter allow_a_b {}
+    counter allow_b_a {}
+    counter drop_forward {}
+    counter control_input {}
+    counter drop_input {}
+    counter drop_output {}
+    chain input {
+        type filter hook input priority -200; policy drop;
+        iifname "lan-a" ether saddr 02:52:00:00:01:01 ether type 0x888e counter name control_input accept
+        iifname "lan-b" ether saddr 02:52:00:00:02:01 ether type 0x888e counter name control_input accept
+        counter name drop_input drop
+    }
+    chain output {
+        type filter hook output priority -200; policy drop;
+        counter name drop_output drop
+    }
+    chain forward {
+        type filter hook forward priority -200; policy drop;
+        iifname "lan-a" oifname "lan-b" ether saddr 02:52:00:00:01:01 ether type { ip, ip6, arp } iifname . oifname @authorized_ports counter name allow_a_b accept
+        iifname "lan-b" oifname "lan-a" ether saddr 02:52:00:00:02:01 ether type { ip, ip6, arp } iifname . oifname @authorized_ports counter name allow_b_a accept
+        counter name drop_forward drop
+    }
+}

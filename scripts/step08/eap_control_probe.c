@@ -89,7 +89,7 @@ static int wait_event(struct wpa_ctrl *monitor, bool success)
     }
 }
 
-static int exercise(struct wpa_ctrl *request, struct wpa_ctrl *monitor, bool success)
+static int exercise(struct wpa_ctrl *request, struct wpa_ctrl *monitor, bool success, bool logoff)
 {
     char reply[4096];
     if (command(request, "STATUS", reply, sizeof(reply)) ||
@@ -112,6 +112,8 @@ static int exercise(struct wpa_ctrl *request, struct wpa_ctrl *monitor, bool suc
         !state_has(reply, "tls_session_reused=0"))
         return -1;
     observed("status", "SUCCESS/TLSv1.3/TLS_AES_128_GCM_SHA256/full");
+    if (!logoff)
+        return 0;
     if (command(request, "LOGOFF", reply, sizeof(reply)) || strcmp(reply, "OK\n") != 0)
         return -1;
     observed("command_ack", "LOGOFF");
@@ -127,15 +129,17 @@ static int exercise(struct wpa_ctrl *request, struct wpa_ctrl *monitor, bool suc
 
 int main(int argc, char **argv)
 {
-    if (argc != 3 || (strcmp(argv[2], "accept") && strcmp(argv[2], "reject"))) {
-        fprintf(stderr, "usage: %s socket accept|reject\n", argv[0]);
+    if (argc != 3 || (strcmp(argv[2], "accept") && strcmp(argv[2], "reject") &&
+                      strcmp(argv[2], "accept-live"))) {
+        fprintf(stderr, "usage: %s socket accept|reject|accept-live\n", argv[0]);
         return 2;
     }
     struct wpa_ctrl *request = wpa_ctrl_open(argv[1]);
     struct wpa_ctrl *monitor = wpa_ctrl_open(argv[1]);
     int result = 1;
     if (request && monitor && wpa_ctrl_attach(monitor) == 0) {
-        result = exercise(request, monitor, strcmp(argv[2], "accept") == 0) != 0;
+        result = exercise(request, monitor, strcmp(argv[2], "reject") != 0,
+                          strcmp(argv[2], "accept-live") != 0) != 0;
         if (wpa_ctrl_detach(monitor) != 0)
             result = 1;
     }
