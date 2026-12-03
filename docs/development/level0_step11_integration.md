@@ -1,6 +1,6 @@
 # Phase 0 STEP 11 統合検証
 
-STEP 10はユーザーレビューで実装工程として条件付き合格。基準は `e3ff95c`。STEP 11は既存4VMとLinux Bridge＋nftables、FreeRADIUS 3.2.11＋限定改修、承認済みのEAP-TLS 1.3プロファイルを使用する。**STEP 11の総合合格とSTEP 12への移行は保留。**
+STEP 10はユーザーレビューで実装工程として条件付き合格。基準は `e3ff95c`。STEP 11は既存4VMとLinux Bridge＋nftables、FreeRADIUS 3.2.11＋限定改修、承認済みのEAP-TLS 1.3プロファイルを使用する。**STEP 11の総合合格とSTEP 12への移行は保留。** 成立済み通信の停止・期限・リンクについては[追加統合検証](level0_step11_continuity.md)を参照。
 
 ## 判定方法
 
@@ -24,13 +24,13 @@ STEP 10はユーザーレビューで実装工程として条件付き合格。�
 | TLS-07 · SEC-03、TLS13-03、RFC 9190 §5.4 | 有効stapleの対照と欠落・期限切れ・不正署名・結合不正の拒否 | 07-C/08で拒否と応答差替による認証復旧を確認。製品転送との同時観測と自動更新運用は未実施。保留 | [07-C](level0_step07c_radius_feasibility.md)、[08](level0_step08_eap_tls_demonstration.md) |
 | TLS-08 · FUNC-02・06、SEC-04、TLS13-04 | 成功時の鍵導出・属性を確認し鍵値を収集しない | MPPE照合、内部EMSKの存在と応答前除去を継承。有線NASからのEAP-Key-Name照合は未実施。保留 | [08](level0_step08_eap_tls_demonstration.md) |
 | SW-01 · SEC-01、SYS-002の部分、L0-T04〜06 | I0から未認証・片側・両側を比較。両側の現行許可時だけ通過 | 09の両方向データと10の製品正対照、独立認可拒否を継承。STEP 11追加試行は下記。全条件の製品反復は保留 | [09](level0_step09_datapath_poc.md)、[10連携](level0_step10_admission_integration.md) |
-| SW-02 · SEC-01・06、ABN-05〜07、L0-T08 | I0の停止中新規と再起動、I1の成立済み期限前後を分けて比較 | STEP 11追加試行は下記。I1の期限前後の連続測定は未実施。保留 | STEP 11ローカル証跡 |
-| SW-03 · FUNC-04、L0-T07・10 | I1、Controller・OSSの個別停止、連続送信と復旧 | 09でカーネル期限による閉鎖を観測。10でhostapd停止後の対向不達。遮断上限・復旧一式は判定不能。OVSは保留 | [09](level0_step09_datapath_poc.md)、[10](level0_step10_final_acceptance.md) |
+| SW-02 · SEC-01・06、ABN-05〜07、L0-T08 | I0の停止中新規と再起動、I1の成立済み期限前後を分けて比較 | I0の停止・復旧を3試行、I1の通常期限前後を追加で1試行観測。残ケースと反復は保留 | 下記、[追加実測](level0_step11_continuity.md) |
+| SW-03 · FUNC-04、L0-T07・10 | I1、Controller・OSSの個別停止、連続送信と復旧 | 09でカーネル期限による閉鎖を観測。10でhostapd停止後の対向不達。Controller強制停止の連続測定は追加資料。全停止種別・復旧は保留 | [09](level0_step09_datapath_poc.md)、[10](level0_step10_final_acceptance.md) |
 | SW-04 · SEC-01、L0-T10 | 古い書込み、古い応答、接続断を独立注入。応答不明でも閉鎖を確認 | 09の旧認可入力拒否と10の単体フェンスを継承。実Netlink遅着・独立閉鎖は未実施。保留 | [09](level0_step09_datapath_poc.md)、[10連携](level0_step10_admission_integration.md) |
 | SW-05 · FUNC-04、L0-T04〜07・10・11 | 方式別overlayと共通fixture | Linux Bridgeの証跡を継承。OVS Kernel Datapath保留により比較は未実施 | [09](level0_step09_datapath_poc.md) |
-| SW-06 · SEC-01・06、ABN-06、OPEN-04 | I1、300 sと短縮30 s、連続送信、停止併発 | 10で30 sの期限後に実不達。通常300 s、期限境界と停止併発の連続測定は未実施。保留 | [10連携](level0_step10_admission_integration.md) |
+| SW-06 · SEC-01・06、ABN-06、OPEN-04 | I1、300 sと短縮30 s、連続送信、停止併発 | 10で30 sの期限後に実不達。通常300 sのRADIUS停止併発と期限境界を追加で1試行観測。残ケースは保留 | [10連携](level0_step10_admission_integration.md)、[追加実測](level0_step11_continuity.md) |
 | SW-07 · CON-05、THR-02、SYS-002の部分、L0-T11 | I0・片側、ARP・IPv6・タグ付き等と管理経路 | 09で各条件16マーカー、対向とS–Rは0。製品構成の全入力再照合は未実施。保留 | [09](level0_step09_datapath_poc.md) |
-| SW-08 · L0-T07・09、FUNC-06 | 起動・LOGOFF・carrier喪失・実stream断を区別 | 10で明示操作とLOGOFF後の双方向遮断、09でQMP carrier断と復帰後遮断を確認。実stream断と連続遮断遅延は未実施。保留 | [09](level0_step09_datapath_poc.md)、[10](level0_step10_final_acceptance.md) |
+| SW-08 · L0-T07・09、FUNC-06 | 起動・LOGOFF・carrier喪失・実stream断を区別 | 10で明示操作とLOGOFF後の双方向遮断、09と今回の製品試行でQMP carrier断と復帰後遮断を確認。実stream断とソフトウェア検出遅延は未実施。保留 | [09](level0_step09_datapath_poc.md)、[10](level0_step10_final_acceptance.md) |
 
 ## STEP 10からの引継ぎ
 
@@ -43,7 +43,7 @@ STEP 10はユーザーレビューで実装工程として条件付き合格。�
 
 ## 製品構成での追加実測 · SW-01／SW-02
 
-専用 `run-07c-01`、製品用Cアプリ3種、wpa_supplicant 2.12、hostapd 2.12.1＋NAS観測パッチ、FreeRADIUS 3.2.11＋STEP 07-C限定改修で実施。既存の30秒の端末認証試行期限と300秒のNAS期限を使用した。3試行（`s11recover01`〜`s11recover03`）を実施し、各試行で同じ結果を得た。合成データは既存STEP 09のUDP/49009マーカーとICMPの疎通確認。試験仕様のUDP/40000・10 ms連続送信は、遮断上限や通常セッション期限の合格判定に必要な別試験として残る。長期稼働ゲストの時計差が暫定100 msを超えたため、各VMのUTCを用いた短時間の順序・遅延判定は行わない。マーカー、カウンタ読戻し、メニュー結果で事象を結び付けた。
+専用 `run-07c-01`、製品用Cアプリ3種、wpa_supplicant 2.12、hostapd 2.12.1＋NAS観測パッチ、FreeRADIUS 3.2.11＋STEP 07-C限定改修で実施。既存の30秒の端末認証試行期限と300秒のNAS期限を使用した。3試行（`s11recover01`〜`s11recover03`）を実施し、各試行で同じ結果を得た。合成データは既存STEP 09のUDP/49009マーカーとICMPの疎通確認。UDP/40000・10 ms間隔の連続測定は追加統合検証に記録する。長期稼働ゲストの時計差が暫定100 msを超えたため、各VMのUTCを用いた短時間の順序・遅延判定は行わない。マーカー、カウンタ読戻し、メニュー結果で事象を結び付けた。
 
 | 観測点 | 実施条件・期待結果 | 実測結果とサブケース判定 |
 |---|---|---|
@@ -56,4 +56,4 @@ RADIUS経路ではこれらの一般通信用マーカーは全ケース0件。�
 
 実行は、既存の製品用ロールISO・バイナリを[STEP 10手順](level0_step10_final_acceptance.md)に従って準備し、`python3 -B tests/step11/integration_trial.py RUN LABEL` を一意のラベルで実行する。既存の診断マーカー解析を再利用した `python3 -B tests/step11/verify_integration.py RUN LABEL...` は、送信元・対向・管理リンクのマーカー数、両方向のping結果、カウンタ増分を照合し、試験前後のVM間時刻差上限を表示する。
 
-STEP 11全体の再判定には、P2の残存証跡、実stream断・Netlink遅着時の独立閉鎖、I1のRADIUS停止と通常セッション期限境界、製品構成での復元・ログ相関を揃える必要がある。実施条件が揃うまで該当ケースは保留とする。
+STEP 11全体の再判定には、P2の残存証跡、実stream断・Netlink遅着時の独立閉鎖、I1の同条件反復・製品端末単体の300秒境界、製品構成での復元・ログ相関を揃える必要がある。実施条件が揃うまで該当ケースは保留とする。

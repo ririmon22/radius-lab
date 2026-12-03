@@ -27,8 +27,7 @@ class AdmissionTrial(Trial):
         self.cmd("radius", "for i in {1..40}; do ss -Hlun | grep -q '198.18.20.2:1812' "
                  "&& break; sleep .1; done; ss -Hlun | grep '198.18.20.2:1812'")
         nas = self.base + "/nas"
-        self.launch("switch", "nas", f"bash {MEDIA}/freeradius3_wired.sh switch {MEDIA} {nas} "
-                    f"{HOME}/step10-adm-nas-final/hostapd-2.12.1/hostapd/hostapd")
+        self.start_nas(nas)
         self.wait_path("switch", nas + "/control/lan-a")
         self.wait_path("switch", nas + "/control/lan-b")
         base = self.base
@@ -58,6 +57,10 @@ class AdmissionTrial(Trial):
 
     def start_radius(self):
         self.launch("radius", "radius", f"bash {MEDIA}/start_admission_radius.sh {self.base}/radius {self.mode}")
+
+    def start_nas(self, nas):
+        self.launch("switch", "nas", f"bash {MEDIA}/freeradius3_wired.sh switch {MEDIA} {nas} "
+                    f"{HOME}/step10-adm-nas-final/hostapd-2.12.1/hostapd/hostapd")
 
     def status(self, open_state, decision=None):
         path = self.base
