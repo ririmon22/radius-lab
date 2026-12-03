@@ -21,6 +21,9 @@ int main(void)
     Datapath dp = {0};
     uint64_t current;
     assert(dp_open(&dp, ports) == 0);
+    DatapathStats stats;
+    assert(dp_stats(&dp, ports, &stats) == 0);
+    assert(stats.chains == 3 && stats.rules == 8);
     assert(dp_read(&dp, &current) == 0 && !current);
     assert(dp_apply(&dp, 3000) == 0);
     assert(dp_read(&dp, &current) == 0 && current > 0 && current <= 3000);
@@ -28,8 +31,8 @@ int main(void)
     assert(dp_read(&dp, &current) == 0 && current > 0 && current <= 3000);
     assert(dp_apply(&dp, 0) == 0);
     assert(dp_read(&dp, &current) == 0 && !current);
-    assert(dp_apply(&dp, 900) == 0);
+    assert(dp_apply(&dp, 2500) == 0);
     dp_close(&dp);
-    puts("RTM_GETLINK; empty, apply, refresh and revoke ACK/readback; left 900 ms kernel lease");
+    puts("RTM_GETLINK; 3 chains, 8 rules; empty, apply, refresh and revoke ACK/readback; left 2500 ms kernel lease");
     return 0;
 }

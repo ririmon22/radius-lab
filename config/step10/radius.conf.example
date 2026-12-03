@@ -1,0 +1,3 @@
+radiusd=/home/lab/step07c-fr-02/install/sbin/radiusd
+raddb=/run/rlab10/raddb
+results=/run/rlab10/decisions.jsonl

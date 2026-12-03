@@ -306,6 +306,131 @@ int dp_read(Datapath *dp, uint64_t *remaining)
     }
 }
 
+typedef struct {
+    const Port *ports;
+    DatapathStats *stats;
+    unsigned hooks, ingress[2], forward[2];
+} Inventory;
+
+static int inventory_chain(const struct nlmsghdr *h, Inventory *inventory)
+{
+    struct nftnl_chain *chain = nftnl_chain_alloc();
+    if (!chain) return -1;
+    int result = -1;
+    if (nftnl_chain_nlmsg_parse(h, chain)) goto done;
+    const char *table = nftnl_chain_get_str(chain, NFTNL_CHAIN_TABLE);
+    if (!table || strcmp(table, TABLE)) { result = 0; goto done; }
+    const char *name = nftnl_chain_get_str(chain, NFTNL_CHAIN_NAME);
+    const char *type = nftnl_chain_get_str(chain, NFTNL_CHAIN_TYPE);
+    if (!name || !type || strcmp(type, "filter") ||
+        !nftnl_chain_is_set(chain, NFTNL_CHAIN_POLICY) ||
+        nftnl_chain_get_u32(chain, NFTNL_CHAIN_POLICY) != NF_DROP ||
+        nftnl_chain_get_s32(chain, NFTNL_CHAIN_PRIO) != -200) goto done;
+    unsigned hook = nftnl_chain_get_u32(chain, NFTNL_CHAIN_HOOKNUM);
+    if ((hook != NF_BR_LOCAL_IN || strcmp(name, "input")) &&
+        (hook != NF_BR_LOCAL_OUT || strcmp(name, "output")) &&
+        (hook != NF_BR_FORWARD || strcmp(name, "forward"))) goto done;
+    if (inventory->hooks & (1U << hook)) goto done;
+    inventory->hooks |= 1U << hook;
+    ++inventory->stats->chains;
+    result = 0;
+done:
+    nftnl_chain_free(chain);
+    return result;
+}
+
+static int inventory_rule(const struct nlmsghdr *h, Inventory *inv)
+{
+    struct nftnl_rule *rule = nftnl_rule_alloc();
+    if (!rule) return -1;
+    int result = -1;
+    struct nftnl_expr_iter *iter = NULL;
+    if (nftnl_rule_nlmsg_parse(h, rule)) goto done;
+    const char *table = nftnl_rule_get_str(rule, NFTNL_RULE_TABLE);
+    if (!table || strcmp(table, TABLE)) { result = 0; goto done; }
+    const char *name = nftnl_rule_get_str(rule, NFTNL_RULE_CHAIN);
+    if (!name || (strcmp(name, "forward") && strcmp(name, "input"))) goto done;
+    iter = nftnl_expr_iter_create(rule);
+    if (!iter) goto done;
+    struct nftnl_expr *m = nftnl_expr_iter_next(iter);
+    struct nftnl_expr *c = nftnl_expr_iter_next(iter);
+    uint32_t length, index;
+    if (!m || !c || strcmp(nftnl_expr_get_str(m, NFTNL_EXPR_NAME), "meta") ||
+        nftnl_expr_get_u32(m, NFTNL_EXPR_META_KEY) != NFT_META_IIF ||
+        strcmp(nftnl_expr_get_str(c, NFTNL_EXPR_NAME), "cmp")) goto done;
+    const void *value = nftnl_expr_get(c, NFTNL_EXPR_CMP_DATA, &length);
+    if (!value || length != sizeof(index)) goto done;
+    memcpy(&index, value, sizeof(index));
+    unsigned side = index == inv->ports[0].ifindex ? 0 : 1;
+    if (index != inv->ports[side].ifindex) goto done;
+    bool count = false, lookup = false;
+    uint64_t packets = 0, bytes = 0;
+    for (struct nftnl_expr *e; (e = nftnl_expr_iter_next(iter)); ) {
+        const char *kind = nftnl_expr_get_str(e, NFTNL_EXPR_NAME);
+        if (!strcmp(kind, "counter")) {
+            if (count) goto done;
+            count = true;
+            packets = nftnl_expr_get_u64(e, NFTNL_EXPR_CTR_PACKETS);
+            bytes = nftnl_expr_get_u64(e, NFTNL_EXPR_CTR_BYTES);
+        } else if (!strcmp(kind, "lookup")) {
+            const char *set = nftnl_expr_get_str(e, NFTNL_EXPR_LOOKUP_SET);
+            if (lookup || !set || strcmp(set, SET)) goto done;
+            lookup = true;
+        }
+    }
+    bool forward = !strcmp(name, "forward");
+    if (!count || forward != lookup) goto done;
+    if (forward) {
+        ++inv->forward[side];
+        inv->stats->packets[side] += packets;
+        inv->stats->bytes[side] += bytes;
+    } else ++inv->ingress[side];
+    ++inv->stats->rules;
+    result = 0;
+done:
+    if (iter) nftnl_expr_iter_destroy(iter);
+    nftnl_rule_free(rule);
+    return result;
+}
+
+static int inventory_dump(Datapath *dp, uint16_t request, uint16_t response,
+                          int (*inspect)(const struct nlmsghdr *, Inventory *),
+                          Inventory *inventory)
+{
+    char data[8192];
+    uint32_t seq = ++dp->seq;
+    struct nlmsghdr *h = nftnl_nlmsg_build_hdr(data, request, NFPROTO_BRIDGE, NLM_F_DUMP, seq);
+    if (mnl_socket_sendto(dp->socket, h, h->nlmsg_len) < 0) return -1;
+    int64_t deadline = mono_ms() + 100;
+    for (;;) {
+        int len = receive(dp, data, sizeof(data), deadline);
+        if (len < 0) return -1;
+        for (h = (void *)data; mnl_nlmsg_ok(h, len); h = mnl_nlmsg_next(h, &len)) {
+            if (h->nlmsg_seq != seq || h->nlmsg_pid != mnl_socket_get_portid(dp->socket) ||
+                h->nlmsg_flags & NLM_F_DUMP_INTR) return -1;
+            if (h->nlmsg_type == NLMSG_DONE) {
+                int result;
+                if (mnl_nlmsg_get_payload_len(h) < sizeof(result)) return -1;
+                memcpy(&result, mnl_nlmsg_get_payload(h), sizeof(result));
+                return result ? -1 : 0;
+            }
+            if (h->nlmsg_type != ((NFNL_SUBSYS_NFTABLES << 8) | response) || inspect(h, inventory))
+                return -1;
+        }
+        if (len) return -1;
+    }
+}
+
+int dp_stats(Datapath *dp, const Port ports[2], DatapathStats *stats)
+{
+    *stats = (DatapathStats){0};
+    Inventory inv = {.ports = ports, .stats = stats};
+    return inventory_dump(dp, NFT_MSG_GETCHAIN, NFT_MSG_NEWCHAIN, inventory_chain, &inv) ||
+           inventory_dump(dp, NFT_MSG_GETRULE, NFT_MSG_NEWRULE, inventory_rule, &inv) ||
+           stats->chains != 3 || inv.ingress[0] != 1 || inv.ingress[1] != 1 ||
+           inv.forward[0] != 3 || inv.forward[1] != 3 ? -1 : 0;
+}
+
 void dp_close(Datapath *dp)
 {
     if (dp->socket) mnl_socket_close(dp->socket);

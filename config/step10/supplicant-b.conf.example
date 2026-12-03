@@ -1,0 +1,5 @@
+control=/run/rlab10/supplicant/access0
+interface=access0
+local=198.18.10.12
+peer=198.18.10.11
+port=49100

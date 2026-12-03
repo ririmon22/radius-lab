@@ -9,6 +9,8 @@ typedef struct { struct mnl_socket *socket; uint32_t seq; } Datapath;
 int dp_open(Datapath *dp, const Port ports[2]);
 int dp_apply(Datapath *dp, unsigned lease_ms);
 int dp_read(Datapath *dp, uint64_t *remaining_ms);
+typedef struct { uint64_t packets[2], bytes[2]; unsigned chains, rules; } DatapathStats;
+int dp_stats(Datapath *dp, const Port ports[2], DatapathStats *stats);
 void dp_close(Datapath *dp);
 
 typedef struct { struct mnl_socket *events; int fd; } Links;

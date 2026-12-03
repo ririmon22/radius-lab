@@ -92,6 +92,29 @@ void signals_init(void)
 }
 bool stopping(void) { return stop != 0; }
 
+/* Callers use fixed role/event names and scalar observations only. */
+void trial_log(const char *role, const char *event, uint64_t generation, int result)
+{
+    const char *trial = getenv("RLAB_TRIAL_ID");
+    if (!trial || !safe_name(trial)) return;
+    struct timespec utc;
+    if (clock_gettime(CLOCK_REALTIME, &utc) < 0) return;
+    char line[256];
+    int len = snprintf(line, sizeof(line),
+                       "{\"trial\":\"%s\",\"role\":\"%s\",\"event\":\"%s\","
+                       "\"mono_ms\":%lld,\"utc_ms\":%lld,\"generation\":%llu,\"result\":%d}\n",
+                       trial, role, event, (long long)mono_ms(),
+                       (long long)utc.tv_sec * 1000 + utc.tv_nsec / 1000000,
+                       (unsigned long long)generation, result);
+    if (len <= 0 || (size_t)len >= sizeof(line)) return;
+    int fd = open("/proc/self/fd/2", O_WRONLY | O_CLOEXEC | O_NONBLOCK | O_APPEND);
+    if (fd >= 0) {
+        ssize_t written = write(fd, line, (size_t)len);
+        (void)written;
+        close(fd);
+    }
+}
+
 int child_start(Child *child, char *const argv[])
 {
     if (child->pid > 0 || argv[0][0] != '/') return -1;

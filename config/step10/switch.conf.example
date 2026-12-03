@@ -1,0 +1,8 @@
+bridge=br-rlab10
+port_a=lan-a
+port_b=lan-b
+mac_a=02:52:00:00:01:01
+mac_b=02:52:00:00:02:01
+control_a=/run/rlab10/nas/lan-a
+control_b=/run/rlab10/nas/lan-b
+radius_session_seconds=300

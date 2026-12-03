@@ -2,6 +2,7 @@
 #include "control.h"
 #include "datapath.h"
 #include "policy.h"
+#include "observer.h"
 #include <net/if.h>
 #include <poll.h>
 #include <stdio.h>
@@ -32,6 +33,14 @@ static int snapshot(Control *c, const char *mac)
     char *end = strchr(flags + 1, '\n');
     if (end) *end = 0;
     return strstr(flags, "[AUTHORIZED]") != NULL;
+}
+
+typedef struct { Control *control; const char *mac; } StationQuery;
+
+static int query_station(void *context)
+{
+    StationQuery *query = context;
+    return snapshot(query->control, query->mac);
 }
 
 static bool sta_event(const char *event, const char *tag, const char *mac)
@@ -93,6 +102,10 @@ int main(int argc, char **argv)
 
     Control ctrl[2] = {0};
     Session auth[2] = {0};
+    Observer workers[2] = {0};
+    StationQuery query[2] = {{&ctrl[0], cfg[3].value}, {&ctrl[1], cfg[4].value}};
+    /* No verified NAS deadline/decision adapter is available on this build. */
+    Admission admission[2] = {0};
     Datapath dp = {0};
     Links links = {.fd = -1};
     Menu menu = {0};
@@ -101,7 +114,9 @@ int main(int argc, char **argv)
     int64_t recheck = 0;
     int rc = 1;
     signals_init();
-    if (dp_open(&dp, ports) || apply(&dp, 0, &actual) || links_open(&links)) goto done;
+    DatapathStats stats;
+    if (dp_open(&dp, ports) || apply(&dp, 0, &actual) ||
+        dp_stats(&dp, ports, &stats) || links_open(&links)) goto done;
     puts("commands: status close resync quit");
     while (!stopping()) {
         struct pollfd fds[] = {
@@ -127,11 +142,14 @@ int main(int argc, char **argv)
                 fence = true;
             } else if (line && !strcmp(menu.data, "status")) {
                 uint64_t readback;
-                if (dp_read(&dp, &readback)) goto done;
+                if (dp_read(&dp, &readback) || dp_stats(&dp, ports, &stats)) goto done;
                 printf("accepted_a=%d accepted_b=%d generation_a=%llu generation_b=%llu "
-                       "transfer=%s lease_ms=%llu\n", auth[0].accepted, auth[1].accepted,
+                       "admission_a=unknown admission_b=unknown transfer=%s lease_ms=%llu\n", auth[0].accepted, auth[1].accepted,
                        (unsigned long long)auth[0].generation, (unsigned long long)auth[1].generation,
                        readback ? "applied" : "closed", (unsigned long long)readback);
+                printf("chains=%u rules=%u packets_a_b=%llu packets_b_a=%llu\n",
+                       stats.chains, stats.rules, (unsigned long long)stats.packets[0],
+                       (unsigned long long)stats.packets[1]);
             } else if (line) puts("command=rejected");
         }
 
@@ -141,26 +159,41 @@ int main(int argc, char **argv)
             if (link_verified(ports[i].ifindex, bridge) || !trusted_socket(cfg[5+i].value)) {
                 if (ctrl[i].request) {
                     session_invalidate(&auth[i]);
+                    if (apply(&dp, 0, &actual)) goto done;
                     fence = true;
+                    observer_close(&workers[i]);
                     control_close(&ctrl[i]);
                 }
                 continue;
             }
-            if (!ctrl[i].request && control_open(&ctrl[i], cfg[5+i].value)) continue;
+            if (!ctrl[i].request) {
+                if (control_open(&ctrl[i], cfg[5+i].value)) continue;
+                if (observer_open(&workers[i], query_station, &query[i])) goto done;
+            }
             if (fds[2+i].revents & (POLLERR|POLLHUP|POLLNVAL) ||
                 events(&ctrl[i], &auth[i], cfg[3+i].value, &fence)) goto done;
         }
-        if (fence && apply(&dp, 0, &actual)) goto done;
+        if (fence) {
+            int result = apply(&dp, 0, &actual);
+            trial_log("switch", "revoke-a", auth[0].generation, result);
+            trial_log("switch", "revoke-b", auth[1].generation, result);
+            if (result) goto done;
+        }
 
         if (mono_ms() >= recheck || fence) {
             for (unsigned i = 0; i < 2; ++i) {
                 if (!ctrl[i].request) continue;
-                int64_t begun = mono_ms();
-                int state = snapshot(&ctrl[i], cfg[3+i].value);
-                if (state < 0) goto done;
-                session_observe(&auth[i], state != 0, begun, mono_ms());
+                Observation r;
+                if (observer_take(&workers[i], &r) && r.generation == auth[i].generation) {
+                    if (r.value < 0) goto done;
+                    if (!observation_current(&r, auth[i].generation, mono_ms()))
+                        session_invalidate(&auth[i]);
+                    else
+                        session_observe(&auth[i], r.value != 0, r.begun, r.finished);
+                }
+                observer_submit(&workers[i], auth[i].generation, mono_ms());
             }
-            unsigned lease = inhibit ? 0 : policy_lease(auth, mono_ms());
+            unsigned lease = inhibit ? 0 : policy_lease(auth, admission, mono_ms());
             if (stopping()) break;
             if ((lease || actual) && apply(&dp, lease, &actual)) goto done;
             recheck = mono_ms() + POLL_MS;
@@ -171,6 +204,8 @@ done:
     if (dp.socket && apply(&dp, 0, &actual)) rc = 1;
     dp_close(&dp);
     links_close(&links);
+    observer_close(&workers[0]);
+    observer_close(&workers[1]);
     control_close(&ctrl[0]);
     control_close(&ctrl[1]);
     if (rc) fputs("switch controller stopped; kernel lease bounded\n", stderr);

@@ -31,7 +31,8 @@ int main(int argc, char **argv)
     if (port < 0 || cfg[0].value[0] != '/') return 2;
     Control ctrl = {0};
     Probe probe = {.fd = -1};
-    Auth auth = IDLE;
+    Auth auth = IDLE, logged = IDLE;
+    uint64_t generation = 0;
     Menu menu = {0};
     int rc = 1;
     int64_t session_end = 0, auth_end = 0, next_status = 0;
@@ -54,6 +55,10 @@ int main(int argc, char **argv)
             if (!strncmp(p, "CTRL-EVENT-EAP-FAILURE ", sizeof("CTRL-EVENT-EAP-FAILURE ") - 1) ||
                 !strncmp(p, "CTRL-EVENT-DISCONNECTED", sizeof("CTRL-EVENT-DISCONNECTED") - 1) ||
                 !strncmp(p, "CTRL-EVENT-TERMINATING", sizeof("CTRL-EVENT-TERMINATING") - 1)) failed = true;
+        }
+        if (logged != auth) {
+            trial_log("supplicant", "auth-state", generation, auth);
+            logged = auth;
         }
         int64_t now = mono_ms();
         if (auth == REQUESTED && success && !failed && now < auth_end && authenticated(&ctrl))
@@ -84,6 +89,7 @@ int main(int argc, char **argv)
                 session_end = now + SESSION_MS;
                 auth_end = now + 30000;
                 if (control_ok(&ctrl, "LOGON") || control_ok(&ctrl, "ENABLE_NETWORK 0")) goto done;
+                ++generation;
                 auth = REQUESTED;
             } else if (!strcmp(menu.data, "stop")) {
                 auth = IDLE;

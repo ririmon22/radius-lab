@@ -13,6 +13,7 @@ int number(const char *input, int min, int max);
 bool field_is(const char *reply, const char *line);
 bool safe_name(const char *s);
 void signals_init(void);
+void trial_log(const char *role, const char *event, uint64_t generation, int result);
 bool stopping(void);
 
 typedef struct { pid_t pid; int output; } Child;

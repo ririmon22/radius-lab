@@ -34,6 +34,7 @@ int main(int argc, char **argv)
     char partial[512];
     size_t used = 0;
     int64_t deadline = 0;
+    uint64_t generation = 0;
     char *const args[] = {cfg[0].value, "-f", "-l", "stdout", "-d", cfg[1].value, NULL};
     signals_init();
     puts("commands: start stop status result quit");
@@ -46,6 +47,7 @@ int main(int argc, char **argv)
             child_stop(&child);
             ready = false;
             failed = true;
+            trial_log("radius", "child-unavailable", generation, -1);
         }
         readable = results_poll(&results, cfg[2].value) == 0;
         if (fds[0].revents & (POLLIN|POLLHUP)) {
@@ -57,6 +59,7 @@ int main(int argc, char **argv)
                 used = 0;
                 deadline = mono_ms() + 10000;
                 failed = child_start(&child, args) != 0;
+                trial_log("radius", "child-launch", ++generation, failed ? -1 : 0);
             } else if (!strcmp(menu.data, "stop")) {
                 child_stop(&child);
                 ready = false;
