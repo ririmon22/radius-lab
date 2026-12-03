@@ -1,6 +1,6 @@
 # STEP 10 最終受入の確認
 
-**判定は受入保留。STEP 11への移行は保留。** [コミット95b2929の連携試験](level0_step10_admission_integration.md)と[詳細設計・試験仕様](level0_step06_detailed_design.md)を基準に、3種類の製品用Cアプリを既存の隔離4VMで同時に検証した。暗号・認証・転送の合格条件は既承認の仕様を適用する。
+**この資料作成時の判定は受入保留。** ユーザーレビューで実装工程として条件付き合格となった。未達・未検証項目は[STEP 11統合検証](level0_step11_integration.md)に引き継ぐ。 [コミット95b2929の連携試験](level0_step10_admission_integration.md)と[詳細設計・試験仕様](level0_step06_detailed_design.md)を基準に、3種類の製品用Cアプリを既存の隔離4VMで同時に検証した。暗号・認証・転送の合格条件は既承認の仕様を適用する。
 
 ## 4VM実測
 
