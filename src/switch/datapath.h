@@ -1,0 +1,19 @@
+#ifndef RLAB_DATAPATH_H
+#define RLAB_DATAPATH_H
+#include <libmnl/libmnl.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct { unsigned ifindex; uint8_t mac[6]; } Port;
+typedef struct { struct mnl_socket *socket; uint32_t seq; } Datapath;
+int dp_open(Datapath *dp, const Port ports[2]);
+int dp_apply(Datapath *dp, unsigned lease_ms);
+int dp_read(Datapath *dp, uint64_t *remaining_ms);
+void dp_close(Datapath *dp);
+
+typedef struct { struct mnl_socket *events; int fd; } Links;
+int links_open(Links *links);
+int links_changed(Links *links);
+int link_verified(unsigned port, unsigned bridge);
+void links_close(Links *links);
+#endif
