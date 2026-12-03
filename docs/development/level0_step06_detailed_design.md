@@ -1,8 +1,8 @@
 # Level 0 STEP 06 — ソフトウェア詳細設計
 
-> 本書はPhase 0の詳細設計。後続PhaseのIFや状態は[端末間保護の設計](e2e_architecture.md)から個別に詳細化する。
+> 本書はPhase 0の詳細設計。後続PhaseのIFや状態は[端末間保護の設計](e2e_architecture.md)から個別に詳細化する。STEP 10初版の実装差分、既存試験の範囲と受入残作業は[STEP 10完成度の確認](level0_step10_implementation_review.md)を参照。
 
-状態：設計レビュー案。STEP 05とTLS 1.3方針は承認済み。ここに示す宣言・設定は実装前の契約案。構築、本実装、動作試験は未実施。Linux Bridge＋nftablesを実装順の第一候補、OVS＋OpenFlowを第二候補とする。採用判断は両方式の比較後に行う。 [基本設計](level0_step04_system_design.md) · [ソフトウェア基本設計](level0_step05_software_design.md) · [ビルド仕様](level0_build_specification.md) · [試験仕様](level0_step06_test_specification.md)
+状態は詳細設計の契約案。STEP 05とTLS 1.3方針は承認済み。STEP 09の条件付き合格によりLinux Bridge＋nftablesをPhase 0の先行実装方式とする。OVS＋OpenFlowは比較候補として維持する。 [基本設計](level0_step04_system_design.md) · [ソフトウェア基本設計](level0_step05_software_design.md) · [ビルド仕様](level0_build_specification.md) · [試験仕様](level0_step06_test_specification.md)
 
 ## 1. 共通型・API規約
 

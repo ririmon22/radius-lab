@@ -29,7 +29,7 @@ Phase 02への移行条件は、STEP 17の理解度確認、合意済みの文�
 
 | Phase | 対象 | 着手・完了条件 | 状態 |
 |---|---|---|---|
-| 0 | 既存Level 0。IEEE 802.1X、RADIUS/UDP、EAP-TLS 1.3、相互X.509、接続ポリシー、許可・拒否、状態管理 | STEP 09のレビュー後、STEP 10〜12を既存計画どおり実施 | 07-C・08条件付き合格。FreeRADIUS 3.2.11＋限定改修を仮採用。STEP 09は結果レビュー待ち |
+| 0 | 既存Level 0。IEEE 802.1X、RADIUS/UDP、EAP-TLS 1.3、相互X.509、接続ポリシー、許可・拒否、状態管理 | STEP 10の受入レビュー後、STEP 11〜12へ移行 | 07-C・08・09条件付き合格。FreeRADIUS 3.2.11＋限定改修を仮採用。Linux Bridge＋nftablesのC実装は初版、STEP 10受入保留 |
 | 1 | A・B間MKA。事前共有CAK／CKN、Peer検出、Key Server選出、ICK／KEK導出、SAK配送、SA設定 | Phase 0レビュー後。認証用EAPOLとの共存を確認 | 未実施 |
 | 2 | Linux Kernel MACsec。A・Bで終端、Switchは暗号文を透過転送 | Phase 1のMKAが成立。双方向通信、SAK更新、リプレイ防止、平文の遮断を確認 | 未実施 |
 | 3 | TLSトンネル型EAP。TEAP等の固定ソースを比較し、追加メッセージとEAP結果の連携を設計 | Phase 2レビュー後。標準仕様と独自拡張を明示し、TLS 1.3構成を実測 | 未実施 |
@@ -42,3 +42,5 @@ Phase 02への移行条件は、STEP 17の理解度確認、合意済みの文�
 [STEP 08のEAP-TLS実証・試験対応表](docs/development/level0_step08_eap_tls_demonstration.md)
 
 [STEP 09の転送制御PoC・試験結果](docs/development/level0_step09_datapath_poc.md)
+
+[STEP 10の実装完成度・受入残作業](docs/development/level0_step10_implementation_review.md)

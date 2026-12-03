@@ -63,8 +63,8 @@ Phase 3の形式候補は版・型・識別子・長さを持つ境界付きメ�
 ## Phase 0の残作業
 
 1. **STEP 08は条件付き合格。** A/B独立セッション、混在ケース、証明書の異常、Cからのイベント／状態取得を実測した。FreeRADIUS 3.2.11限定改修の仮採用条件は継続する。 [試験対応と残件](level0_step08_eap_tls_demonstration.md)
-2. **STEP 09は結果レビュー待ち。** Linux Bridge＋nftablesの実配線で両端未認証・片側・両側認証、LOGOFF、リンク操作、監視失敗、旧認可の拒否を検証した。 [実測と残件](level0_step09_datapath_poc.md)
-3. **STEP 10〜12。** Cの統括アプリを実装し、統合・異常・復旧を検証して結果をレビューする。Phase 1はこのゲートの承認後に着手。
+2. **STEP 09は条件付き合格。** Linux Bridge＋nftablesの実配線で両端未認証・片側・両側認証、LOGOFF、リンク操作、監視失敗、旧認可の拒否を検証した。 [実測と残件](level0_step09_datapath_poc.md)
+3. **STEP 10は初版実装済み、受入保留。** 詳細設計との差分を解消し、統合・異常・復旧を検証する。STEP 11以降はレビュー後に進む。 [STEP 10完成度の確認](level0_step10_implementation_review.md)
 
 ## 後続の依存関係と未確認事項
 
