@@ -1,5 +1,7 @@
 # STEP 11 成立済み通信の停止・期限・リンク検証
 
+ユーザーレビューでSTEP 11は条件付き終了。試験判定と残件は[STEP 12最終評価](level0_step12_final_evaluation.md)へ引き継いだ。
+
 [統合検証表](level0_step11_integration.md)のSW-02・SW-03・SW-06・SW-08／NET-02の追加試験。基準は `5ccf6e5`。既存の専用 `run-07c-01` 4VM、Cアプリ3種、hostapd 2.12.1＋NAS観測パッチ、FreeRADIUS 3.2.11＋限定改修、EAP-TLS 1.3の設定を再利用した。RADIUS停止中の新規接続とRADIUS復旧後の明示再認証は既存3試行の結果を継承する。
 
 ## 実施条件と測定方法

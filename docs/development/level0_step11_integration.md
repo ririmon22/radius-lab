@@ -1,5 +1,7 @@
 # Phase 0 STEP 11 統合検証
 
+ユーザーレビューでSTEP 11は条件付き終了。試験判定と残件は[STEP 12最終評価](level0_step12_final_evaluation.md)へ引き継いだ。
+
 STEP 10はユーザーレビューで実装工程として条件付き合格。基準は `e3ff95c`。STEP 11は既存4VMとLinux Bridge＋nftables、FreeRADIUS 3.2.11＋限定改修、承認済みのEAP-TLS 1.3プロファイルを使用する。**STEP 11の総合合格とSTEP 12への移行は保留。** 成立済み通信の停止・期限・リンクについては[追加統合検証](level0_step11_continuity.md)を参照。
 
 ## 判定方法

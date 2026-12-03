@@ -29,7 +29,7 @@ Phase 02への移行条件は、STEP 17の理解度確認、合意済みの文�
 
 | Phase | 対象 | 着手・完了条件 | 状態 |
 |---|---|---|---|
-| 0 | 既存Level 0。IEEE 802.1X、RADIUS/UDP、EAP-TLS 1.3、相互X.509、接続ポリシー、許可・拒否、状態管理 | STEP 11の統合検証後、レビューでSTEP 12移行を判断 | 07-C・08・09条件付き合格。FreeRADIUS 3.2.11＋限定改修を仮採用。Linux Bridge＋nftablesのC実装をSTEP 10条件付き合格。STEP 11統合検証、STEP 12移行保留 |
+| 0 | 既存Level 0。IEEE 802.1X、RADIUS/UDP、EAP-TLS 1.3、相互X.509、接続ポリシー、許可・拒否、状態管理 | STEP 12でPhase 0を評価し、次Phaseは明示承認後 | 07-C・08・09条件付き合格。FreeRADIUS 3.2.11＋限定改修を仮採用。Linux Bridge＋nftablesのC実装をSTEP 10条件付き合格。STEP 11条件付き終了。STEP 12評価作成、Phase 0完了承認・Phase 1移行保留 |
 | 1 | A・B間MKA。事前共有CAK／CKN、Peer検出、Key Server選出、ICK／KEK導出、SAK配送、SA設定 | Phase 0レビュー後。認証用EAPOLとの共存を確認 | 未実施 |
 | 2 | Linux Kernel MACsec。A・Bで終端、Switchは暗号文を透過転送 | Phase 1のMKAが成立。双方向通信、SAK更新、リプレイ防止、平文の遮断を確認 | 未実施 |
 | 3 | TLSトンネル型EAP。TEAP等の固定ソースを比較し、追加メッセージとEAP結果の連携を設計 | Phase 2レビュー後。標準仕様と独自拡張を明示し、TLS 1.3構成を実測 | 未実施 |
@@ -52,3 +52,5 @@ Phase 02への移行条件は、STEP 17の理解度確認、合意済みの文�
 [STEP 10最終受入の確認と製品アプリの4VM試験](docs/development/level0_step10_final_acceptance.md)
 
 [STEP 11統合検証と試験ID別の実績](docs/development/level0_step11_integration.md)
+
+[STEP 12 Phase 0最終評価](docs/development/level0_step12_final_evaluation.md)
