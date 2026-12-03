@@ -46,3 +46,5 @@ Phase 02への移行条件は、STEP 17の理解度確認、合意済みの文�
 [STEP 10の実装完成度・受入残作業](docs/development/level0_step10_implementation_review.md)
 
 [STEP 10受入対応の実装・検証](docs/development/level0_step10_acceptance_progress.md)
+
+[STEP 10認証・認可・NAS期限の連携と受入残件](docs/development/level0_step10_admission_integration.md)

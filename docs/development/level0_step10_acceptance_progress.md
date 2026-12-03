@@ -1,5 +1,7 @@
 # STEP 10 — 受入対応の実装と検証
 
+この資料はコミット `85e080c` 時点の記録。最新の連携実装、4VM試験と受入残件は[認証・認可・NAS期限の連携](level0_step10_admission_integration.md)を参照。
+
 [d43b0ceの受入レビュー](level0_step10_implementation_review.md)を基準に、既存の3つのCアプリとSTEP 07〜09の専用ゲストを再利用した。Phase 0の要求、TLS 1.3プロファイル、Linux Bridge＋nftablesの先行方式、OVS Kernel Datapathの保留を継続する。
 
 **受入は保留。** NASの有効期限と同一試行の独立した認可決定を供給する経路が未完成で、Switch Controllerの実行経路では認可を不明として閉鎖する。隔離カーネル試験で使う許可要素は専用テストバイナリが設定する。

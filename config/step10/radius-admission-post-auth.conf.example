@@ -1,0 +1,20 @@
+# Insert into the dedicated probe virtual server's existing successful post-auth.
+# Keep the existing certificate-registration virtual server and EMSK handling.
+# Port policy is a separate decision, using the configured, authenticated NAS.
+if (&reply:Packet-Type == Access-Accept) {
+    update reply {
+        &Session-Timeout := 300
+        &Termination-Action := Default
+        &Filter-Id !* ANY
+    }
+    if ((&request:NAS-Identifier == "phase0-lan-a" && &request:TLS-Client-Cert-Common-Name == "supplicant-a") || (&request:NAS-Identifier == "phase0-lan-b" && &request:TLS-Client-Cert-Common-Name == "supplicant-b")) {
+        update reply {
+            &Filter-Id := "rlab10-phase0-allow"
+        }
+    }
+    else {
+        update reply {
+            &Filter-Id := "rlab10-phase0-deny"
+        }
+    }
+}

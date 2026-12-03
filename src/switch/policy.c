@@ -5,28 +5,42 @@
 void session_invalidate(Session *s)
 {
     uint64_t next = s->generation + 1;
+    uint64_t retired = s->accept_id ? s->accept_id : s->retired_id;
     memset(s, 0, sizeof(*s));
     s->generation = next;
+    s->retired_id = retired;
 }
 
-void session_observe(Session *s, bool authorized, int64_t started, int64_t finished)
+void session_observe(Session *s, Admission *a, const NasObservation *nas,
+                     int64_t started, int64_t finished)
 {
+    *a = (Admission){0};
     if (finished - started >= FRESH_MS) { session_invalidate(s); return; }
-    if (!authorized) {
+    if (!nas->authorized) {
         if (s->accepted) session_invalidate(s);
-        else s->success_event = false;
         if (!s->idle_seen) {
             s->idle_seen = true;
             s->armed = started;
         }
         return;
     }
-    if (!s->idle_seen || !s->success_event) return;
+    if (!nas->accept_id || !nas->remaining_ms ||
+        (s->accepted && s->accept_id != nas->accept_id)) {
+        if (s->accepted) session_invalidate(s);
+        return;
+    }
+    if (!s->idle_seen || nas->accept_id == s->retired_id) return;
+    /* The NAS sampled remaining time after request submission. Using submission
+     * time as its origin can only shorten the observed deadline. */
+    int64_t observed_end = started + nas->remaining_ms;
     if (!s->accepted) {
         s->deadline = s->armed + SESSION_MS;
+        s->accept_id = nas->accept_id;
         s->accepted = true;
     }
+    if (observed_end < s->deadline) s->deadline = observed_end;
     s->fresh = started + FRESH_MS;
+    *a = (Admission){nas->decision, s->generation, s->deadline};
 }
 
 unsigned policy_lease(const Session sessions[2], const Admission admission[2], int64_t now)

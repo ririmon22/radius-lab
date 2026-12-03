@@ -1,0 +1,111 @@
+--- a/src/ap/sta_info.h
++++ b/src/ap/sta_info.h
+@@ -190,6 +190,8 @@
+ 	struct pending_eapol_rx *pending_eapol_rx;
+ 
+ 	u64 acct_session_id;
++	u64 rlab_accept_id;
++	int rlab_admission;
+ 	struct os_reltime acct_session_start;
+ 	int acct_session_started;
+ 	int acct_terminate_cause; /* Acct-Terminate-Cause */
+--- a/src/ap/ieee802_1x.c
++++ b/src/ap/ieee802_1x.c
+@@ -756,6 +756,7 @@
+ 
+ 	wpa_printf(MSG_DEBUG, "Encapsulating EAP message into a RADIUS packet");
+ 
++	sta->rlab_accept_id = 0;
+ 	sm->radius_identifier = radius_client_get_id(hapd->radius);
+ 	msg = radius_msg_new(RADIUS_CODE_ACCESS_REQUEST,
+ 			     sm->radius_identifier);
+@@ -1254,6 +1255,7 @@
+ 		break;
+ 
+ 	case IEEE802_1X_TYPE_EAPOL_START:
++		sta->rlab_accept_id = 0;
+ 		hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE8021X,
+ 			       HOSTAPD_LEVEL_DEBUG,
+ 			       "received EAPOL-Start from STA");
+@@ -1295,6 +1297,7 @@
+ 		break;
+ 
+ 	case IEEE802_1X_TYPE_EAPOL_LOGOFF:
++		sta->rlab_accept_id = 0;
+ 		hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE8021X,
+ 			       HOSTAPD_LEVEL_DEBUG,
+ 			       "received EAPOL-Logoff from STA");
+@@ -2039,6 +2042,9 @@
+ 	struct sta_info *sta;
+ 	u32 session_timeout = 0, termination_action, acct_interim_interval;
+ 	int session_timeout_set;
++	u8 *filter;
++	size_t filter_len;
++	u64 accept_id;
+ 	u32 reason_code;
+ 	struct eapol_state_machine *sm;
+ 	int override_eapReq = 0;
+@@ -2066,6 +2072,7 @@
+ 	}
+ 
+ 	sm->radius_identifier = -1;
++	sta->rlab_accept_id = 0;
+ 	wpa_printf(MSG_DEBUG, "RADIUS packet matching with station " MACSTR,
+ 		   MAC2STR(sta->addr));
+ 
+@@ -2114,8 +2121,29 @@
+ #endif /* CONFIG_NO_VLAN */
+ 
+ 		sta->session_timeout_set = !!session_timeout_set;
+-		os_get_reltime(&sta->session_timeout);
++		if (os_get_reltime(&sta->session_timeout) < 0)
++			sta->session_timeout_set = 0;
+ 		sta->session_timeout.sec += session_timeout;
++
++		/* Publish only this verified Access-Accept. No EAP key attributes. */
++		if (sta->session_timeout_set && session_timeout > 0 && session_timeout <= 300 &&
++		    radius_msg_count_attr(msg, RADIUS_ATTR_SESSION_TIMEOUT, 0) == 1 &&
++		    radius_msg_count_attr(msg, RADIUS_ATTR_TERMINATION_ACTION, 0) <= 1 &&
++		    termination_action == RADIUS_TERMINATION_ACTION_DEFAULT &&
++		    !os_get_random((u8 *) &accept_id, sizeof(accept_id))) {
++			sta->rlab_accept_id = accept_id;
++			sta->rlab_admission = 0;
++			if (radius_msg_count_attr(msg, RADIUS_ATTR_FILTER_ID, 0) == 1 &&
++			    !radius_msg_get_attr_ptr(msg, RADIUS_ATTR_FILTER_ID, &filter, &filter_len, NULL)) {
++				static const char allow[] = "rlab10-phase0-allow";
++				static const char deny[] = "rlab10-phase0-deny";
++				if (filter_len == sizeof(allow) - 1 && !os_memcmp(filter, allow, filter_len))
++					sta->rlab_admission = 1;
++				else if (filter_len == sizeof(deny) - 1 && !os_memcmp(filter, deny, filter_len))
++					sta->rlab_admission = -1;
++			}
++		}
++
+ 
+ 		/* RFC 3580, Ch. 3.17 */
+ 		if (session_timeout_set && termination_action ==
+--- a/src/ap/ctrl_iface_ap.c
++++ b/src/ap/ctrl_iface_ap.c
+@@ -284,6 +284,22 @@
+ 		if (os_snprintf_error(buflen - len, ret))
+ 			return len;
+ 		len += ret;
++	}
++
++	if ((sta->flags & WLAN_STA_AUTHORIZED) && sta->rlab_accept_id && sta->session_timeout_set) {
++		struct os_reltime now, remaining;
++
++		if (os_get_reltime(&now) == 0 && os_reltime_before(&now, &sta->session_timeout)) {
++			os_reltime_sub(&sta->session_timeout, &now, &remaining);
++			ret = os_snprintf(buf + len, buflen - len,
++					  "rlab10=%016llx %lld %d\n",
++					  (unsigned long long) sta->rlab_accept_id,
++					  (long long) remaining.sec * 1000 + remaining.usec / 1000,
++					  sta->rlab_admission);
++			if (os_snprintf_error(buflen - len, ret))
++				return len;
++			len += ret;
++		}
+ 	}
+ 
+ 	res = ieee802_11_get_mib_sta(hapd, sta, buf + len, buflen - len);

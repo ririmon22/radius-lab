@@ -21,37 +21,27 @@ static bool mac_parse(const char *text, uint8_t mac[6])
     return !(mac[0] & 1);
 }
 
-static int snapshot(Control *c, const char *mac)
-{
-    char command[64], data[4096];
-    snprintf(command, sizeof(command), "STA %s", mac);
-    if (control_request(c, command, data, sizeof(data))) return -1;
-    if (!strcmp(data, "FAIL\n")) return 0;
-    if (strncmp(data, mac, 17) || data[17] != '\n') return -1;
-    char *flags = strstr(data, "\nflags=");
-    if (!flags) return -1;
-    char *end = strchr(flags + 1, '\n');
-    if (end) *end = 0;
-    return strstr(flags, "[AUTHORIZED]") != NULL;
-}
-
 typedef struct { Control *control; const char *mac; } StationQuery;
 
-static int query_station(void *context)
+static int query_station(void *context, NasObservation *out)
 {
-    StationQuery *query = context;
-    return snapshot(query->control, query->mac);
+    StationQuery *q = context;
+    char command[64], data[4096];
+    snprintf(command, sizeof(command), "STA %s", q->mac);
+    if (control_request(q->control, command, data, sizeof(data))) return -1;
+    return nas_parse(data, q->mac, out);
 }
 
-static bool sta_event(const char *event, const char *tag, const char *mac)
+static const char *admission_name(AdmissionDecision decision)
 {
-    size_t n = strlen(tag);
-    return !strncmp(event, tag, n) && event[n] == ' ' &&
-           !strncmp(event + n + 1, mac, 17) &&
-           (!event[n + 18] || event[n + 18] == ' ' || event[n + 18] == '\n');
+    switch (decision) {
+    case ADMISSION_ALLOW: return "allow";
+    case ADMISSION_DENY: return "deny";
+    default: return "unknown";
+    }
 }
 
-static int events(Control *c, Session *s, const char *mac, bool *fence)
+static int events(Control *c, Session *s, bool *fence)
 {
     for (unsigned count = 0; ; ++count) {
         int pending = wpa_ctrl_pending(c->event);
@@ -61,22 +51,32 @@ static int events(Control *c, Session *s, const char *mac, bool *fence)
         if (control_event(c, data, sizeof(data))) return -1;
         const char *event = strchr(data, '>');
         event = event ? event + 1 : data;
-        if (sta_event(event, "CTRL-EVENT-EAP-SUCCESS2", mac)) {
-            if (!s->accepted && s->idle_seen) s->success_event = true;
-        } else if (!strncmp(event, "AP-STA-DISCONNECTED ", 20) ||
-                   !strncmp(event, "CTRL-EVENT-EAP-FAILURE", 22) ||
-                   !strncmp(event, "CTRL-EVENT-EAP-STARTED", 22)) {
+        bool started = !strncmp(event, "CTRL-EVENT-EAP-STARTED", sizeof("CTRL-EVENT-EAP-STARTED") - 1);
+        if (!strncmp(event, "AP-STA-DISCONNECTED ", sizeof("AP-STA-DISCONNECTED ") - 1) ||
+            !strncmp(event, "CTRL-EVENT-EAP-FAILURE", sizeof("CTRL-EVENT-EAP-FAILURE") - 1) ||
+            started) {
+            bool idle = started && !s->accepted && s->idle_seen;
+            int64_t armed = s->armed;
             session_invalidate(s);
+            if (idle) {
+                s->idle_seen = true;
+                s->armed = armed;
+            }
             *fence = true;
         } else if (!strncmp(event, "CTRL-EVENT-TERMINATING", 22)) return -1;
     }
 }
 
-static bool trusted_socket(const char *path)
+static bool trusted_socket(const char *path, struct stat *info)
 {
-    struct stat info;
-    return path[0] == '/' && lstat(path, &info) == 0 && S_ISSOCK(info.st_mode) &&
-        info.st_uid == 0 && !(info.st_mode & 002);
+    return path[0] == '/' && lstat(path, info) == 0 && S_ISSOCK(info->st_mode) &&
+        info->st_uid == 0 && !(info->st_mode & 002);
+}
+
+static bool same_socket(const struct stat *a, const struct stat *b)
+{
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
+           a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
 }
 
 static int apply(Datapath *dp, unsigned lease, uint64_t *actual)
@@ -101,10 +101,10 @@ int main(int argc, char **argv)
         return 2;
 
     Control ctrl[2] = {0};
+    struct stat attached[2] = {0};
     Session auth[2] = {0};
     Observer workers[2] = {0};
     StationQuery query[2] = {{&ctrl[0], cfg[3].value}, {&ctrl[1], cfg[4].value}};
-    /* No verified NAS deadline/decision adapter is available on this build. */
     Admission admission[2] = {0};
     Datapath dp = {0};
     Links links = {.fd = -1};
@@ -144,8 +144,12 @@ int main(int argc, char **argv)
                 uint64_t readback;
                 if (dp_read(&dp, &readback) || dp_stats(&dp, ports, &stats)) goto done;
                 printf("accepted_a=%d accepted_b=%d generation_a=%llu generation_b=%llu "
-                       "admission_a=unknown admission_b=unknown transfer=%s lease_ms=%llu\n", auth[0].accepted, auth[1].accepted,
+                       "admission_a=%s admission_b=%s transfer=%s lease_ms=%llu\n", auth[0].accepted, auth[1].accepted,
                        (unsigned long long)auth[0].generation, (unsigned long long)auth[1].generation,
+                       admission_name(admission[0].generation == auth[0].generation ?
+                                      admission[0].decision : ADMISSION_UNKNOWN),
+                       admission_name(admission[1].generation == auth[1].generation ?
+                                      admission[1].decision : ADMISSION_UNKNOWN),
                        readback ? "applied" : "closed", (unsigned long long)readback);
                 printf("chains=%u rules=%u packets_a_b=%llu packets_b_a=%llu\n",
                        stats.chains, stats.rules, (unsigned long long)stats.packets[0],
@@ -156,7 +160,9 @@ int main(int argc, char **argv)
         unsigned bridge = if_nametoindex(cfg[0].value);
         for (unsigned i = 0; i < 2; ++i) {
             if (if_nametoindex(cfg[1+i].value) != ports[i].ifindex) goto done;
-            if (link_verified(ports[i].ifindex, bridge) || !trusted_socket(cfg[5+i].value)) {
+            struct stat present;
+            if (link_verified(ports[i].ifindex, bridge) || !trusted_socket(cfg[5+i].value, &present) ||
+                (ctrl[i].request && !same_socket(&attached[i], &present))) {
                 if (ctrl[i].request) {
                     session_invalidate(&auth[i]);
                     if (apply(&dp, 0, &actual)) goto done;
@@ -168,10 +174,12 @@ int main(int argc, char **argv)
             }
             if (!ctrl[i].request) {
                 if (control_open(&ctrl[i], cfg[5+i].value)) continue;
+                if (!trusted_socket(cfg[5+i].value, &attached[i]) ||
+                    !same_socket(&attached[i], &present)) goto done;
                 if (observer_open(&workers[i], query_station, &query[i])) goto done;
             }
             if (fds[2+i].revents & (POLLERR|POLLHUP|POLLNVAL) ||
-                events(&ctrl[i], &auth[i], cfg[3+i].value, &fence)) goto done;
+                events(&ctrl[i], &auth[i], &fence)) goto done;
         }
         if (fence) {
             int result = apply(&dp, 0, &actual);
@@ -189,7 +197,7 @@ int main(int argc, char **argv)
                     if (!observation_current(&r, auth[i].generation, mono_ms()))
                         session_invalidate(&auth[i]);
                     else
-                        session_observe(&auth[i], r.value != 0, r.begun, r.finished);
+                        session_observe(&auth[i], &admission[i], &r.nas, r.begun, r.finished);
                 }
                 observer_submit(&workers[i], auth[i].generation, mono_ms());
             }

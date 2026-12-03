@@ -32,45 +32,43 @@ static void config_cases(void)
 
 static void policy_cases(void)
 {
+    const char mac[] = "02:52:00:00:01:01";
+    NasObservation nas;
+    assert(nas_parse("FAIL\n", mac, &nas) == 0 && !nas.authorized);
+    assert(nas_parse("02:52:00:00:01:01\nflags=[AUTHORIZED]\n", mac, &nas) == 0 &&
+           nas.authorized && !nas.accept_id);
     Session sessions[2] = {0};
     Admission admission[2] = {0};
-    session_observe(&sessions[0], true, 10, 20);
+    session_observe(&sessions[0], &admission[0], &nas, 10, 20);
     assert(!sessions[0].accepted);
+    const NasObservation idle = {0};
+    assert(nas_parse("02:52:00:00:01:01\nflags=[AUTHORIZED]\nrlab10=0000000000000123 500 1\n",
+                     mac, &nas) == 0 && nas.accept_id == 0x123 &&
+           nas.remaining_ms == 500 && nas.decision == ADMISSION_ALLOW);
     for (unsigned i = 0; i < 2; ++i) {
-        session_observe(&sessions[i], false, 100, 110);
-        session_observe(&sessions[i], true, 120, 130);
-        assert(!sessions[i].accepted);
-        sessions[i].success_event = true;
-        session_observe(&sessions[i], true, 140, 150);
+        session_observe(&sessions[i], &admission[i], &idle, 100, 110);
+        session_observe(&sessions[i], &admission[i], &nas, 140, 150);
         assert(sessions[i].accepted);
     }
+    assert(policy_lease(sessions, admission, 160) == 330);
+    admission[1].decision = ADMISSION_DENY;
     assert(policy_lease(sessions, admission, 160) == 0);
-    admission[0] = (Admission){ADMISSION_ALLOW, 0, 300100};
-    admission[1] = (Admission){ADMISSION_DENY, 0, 300100};
-    assert(policy_lease(sessions, admission, 160) == 0);
-    admission[1].decision = ADMISSION_ALLOW;
-    admission[1].expires = 400;
-    assert(policy_lease(sessions, admission, 160) == 90);
-    admission[1].expires = 300100;
-    assert(policy_lease(sessions, admission, 160) == 3000);
-    assert(policy_lease(sessions, admission, 640) == 0);
-    for (unsigned i = 0; i < 2; ++i)
-        session_observe(&sessions[i], true, 299900, 299910);
-    assert(policy_lease(sessions, admission, 299910) == 40);
-    assert(policy_lease(sessions, admission, 300100) == 0);
-    ++admission[0].generation;
-    assert(!policy_lease(sessions, admission, 299910));
+    session_observe(&sessions[1], &admission[1], &nas, 200, 210);
+    assert(sessions[1].deadline == 640 && policy_lease(sessions, admission, 490) == 0);
     session_invalidate(&sessions[0]);
-    assert(sessions[0].generation == 1 && !sessions[0].accepted);
-    sessions[0].success_event = true;
-    session_observe(&sessions[0], true, 300200, 300210);
-    assert(!sessions[0].accepted && !policy_lease(sessions, admission, 300220));
-    session_observe(&sessions[1], true, 300200, 300800);
-    assert(!sessions[1].accepted);
+    session_observe(&sessions[0], &admission[0], &idle, 300, 310);
+    session_observe(&sessions[0], &admission[0], &nas, 320, 325);
+    assert(!sessions[0].accepted);
+    ++nas.accept_id;
+    session_observe(&sessions[0], &admission[0], &nas, 330, 340);
+    assert(sessions[0].accepted);
+    assert(nas_parse("02:52:00:00:01:01\nflags=[AUTHORIZED]\nrlab10=0000000000000123 300001 1\n",
+                     mac, &nas) < 0);
 }
 
-static int read_observation(void *context)
+static int read_observation(void *context, NasObservation *nas)
 {
+    (void)nas;
     int fd = *(const int *)context;
     char byte;
     return read(fd, &byte, 1) == 1 && byte == '1' ? 1 : -1;

@@ -9,10 +9,12 @@ static void *run(void *context)
         while (!w->pending && !w->stop) pthread_cond_wait(&w->wake, &w->mutex);
         if (w->stop) break;
         pthread_mutex_unlock(&w->mutex);
-        int value = w->read(w->context);
+        NasObservation nas = {0};
+        int value = w->read(w->context, &nas);
         int64_t finished = mono_ms();
         pthread_mutex_lock(&w->mutex);
         w->result.value = value;
+        w->result.nas = nas;
         w->result.finished = finished;
         w->pending = false;
         w->full = true;
@@ -21,7 +23,7 @@ static void *run(void *context)
     return NULL;
 }
 
-int observer_open(Observer *w, int (*read)(void *), void *context)
+int observer_open(Observer *w, int (*read)(void *, NasObservation *), void *context)
 {
     *w = (Observer){.read = read, .context = context};
     if (pthread_mutex_init(&w->mutex, NULL)) return -1;

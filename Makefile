@@ -27,13 +27,13 @@ $(BUILD)/os_unix.o: $(HOSTAP_SRC)/src/utils/os_unix.c | $(BUILD)
 $(BUILD)/supplicant: $(APP) $(CONTROL) src/supplicant/main.c src/supplicant/probe.c $(wildcard src/common/*.h src/supplicant/*.h) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(HOSTAP_CPP) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c %.o,$^) -o $@
 
-$(BUILD)/switch_controller: $(APP) $(CONTROL) src/switch/main.c src/switch/observer.c src/switch/policy.c src/switch/datapath_nft.c src/switch/links.c $(wildcard src/common/*.h src/switch/*.h) | $(BUILD)
+$(BUILD)/switch_controller: $(APP) $(CONTROL) src/switch/main.c src/switch/observer.c src/switch/nas.c src/switch/policy.c src/switch/datapath_nft.c src/switch/links.c $(wildcard src/common/*.h src/switch/*.h) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(HOSTAP_CPP) $(NET_CPP) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c %.o,$^) $(NET_LIB) -pthread -o $@
 
 $(BUILD)/radius_controller: $(APP) src/radius/main.c src/radius/results.c $(wildcard src/common/*.h src/radius/*.h) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c,$^) -o $@
 
-$(BUILD)/unit: $(APP) src/switch/policy.c src/switch/observer.c src/radius/results.c tests/step10/unit.c $(wildcard src/common/*.h src/switch/policy.h src/radius/*.h) | $(BUILD)
+$(BUILD)/unit: $(APP) src/switch/policy.c src/switch/observer.c src/switch/nas.c src/radius/results.c tests/step10/unit.c $(wildcard src/common/*.h src/switch/*.h src/radius/*.h) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c,$^) -pthread -o $@
 
 test: $(BUILD)/unit
