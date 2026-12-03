@@ -8,7 +8,7 @@
 
 ## Codexによる実装・検証
 
-- 現在の実装対象は開発Phase 0（既存Level 0）のQEMU仮検証。Phase 1〜6の方針・要件・ゲートは [ロードマップ](ROADMAP.md) と [端末間保護の設計](docs/development/e2e_architecture.md) に従う。今回の移行作業は文書更新のみ。後続Phaseの実装・試験は各Phaseの承認後に行う。
+- 現在の実装対象は開発Phase 0（既存Level 0）のQEMU仮検証。Phase 1〜6の方針・要件・ゲートは [ロードマップ](ROADMAP.md) と [端末間保護の設計](docs/development/e2e_architecture.md) に従う。後続Phaseの実装・試験は各Phaseの承認後に行う。
 - 開始時に README.md、ROADMAP.md、docs/01_requirements/requirements.md、docs/02_system_requirements/requirements.md、docs/design_studies/attestation_timing.md、docs/development/level0_codex_plan.md を読む。RFCリポジトリの段階別開発計画とOSS資料も参照する。矛盾や未承認要求は報告し、勝手に確定しない。
 - 承認済みSTEP内では、公式資料・ソースコードの調査、OSS・依存ライブラリの取得、専用ゲストへのパッケージ導入、ビルド・設定・実行、QEMUの起動・停止・復元、試験、エラー調査・修正・再試験、設計資料の更新、エビデンス取得、コミット・pushを個別確認なしで実行する。許可された範囲で手順を調整しながら工程完了まで進める。
 - C言語の統括アプリを基本とし、Supplicant A/Bは同じソースを別設定で実行する。既存OSSは独立プロセスと公開API/IPCで制御。承認済みPhaseでwpa_supplicantとFreeRADIUSのソース改修を許容し、TLS・暗号・MKAは既存実装を再利用する。通常操作でCLIを呼ぶ方式や独自暗号・認証実装を採らない。構築・診断CLIは許容。
