@@ -1,0 +1,222 @@
+--- a/src/modules/rlm_eap/libeap/eap_tls.c
++++ b/src/modules/rlm_eap/libeap/eap_tls.c
+@@ -855,7 +855,8 @@
+  *	SSL_CTX (internally) or TLS module(explicitly). If TLS module,
+  *	then how to let SSL API know about these sessions.)
+  */
+-static fr_tls_status_t eaptls_operation(fr_tls_status_t status, eap_handler_t *handler)
++static fr_tls_status_t eaptls_operation(fr_tls_status_t status, eap_handler_t *handler,
++					   eaptls_authorize_t authorize, void *arg)
+ {
+ 	REQUEST		*request = handler->request;
+ 	tls_session_t	*tls_session = handler->opaque;
+@@ -904,6 +905,11 @@
+ 	if ((SSL_version(tls_session->ssl) == TLS1_3_VERSION) &&
+ 	    (tls_session->client_cert_ok || tls_session->client_cert_ocsp_skipped ||
+ 	     tls_session->authentication_success || SSL_session_reused(tls_session->ssl))) {
++		if (authorize && (!SSL_is_init_finished(tls_session->ssl) ||
++				  SSL_session_reused(tls_session->ssl) || !authorize(handler, arg))) {
++			tls_fail(tls_session);
++			return FR_TLS_FAIL;
++		}
+ 		if ((handler->type == PW_EAP_TLS) || SSL_session_reused(tls_session->ssl)) {
+ 			tls_session->authentication_success = true;
+ 
+@@ -911,7 +917,10 @@
+ 			tls_session->record_plus(&tls_session->clean_in, "\0", 1);
+ 		}
+ 
+-		tls_handshake_send(request, tls_session);
++		if (!tls_handshake_send(request, tls_session) && authorize) {
++			tls_fail(tls_session);
++			return FR_TLS_FAIL;
++		}
+ 	}
+ #endif
+ 
+@@ -982,6 +991,11 @@
+  *	Process an EAP request
+  */
+ fr_tls_status_t eaptls_process(eap_handler_t *handler)
++{
++	return eaptls_process_with_policy(handler, NULL, NULL);
++}
++
++fr_tls_status_t eaptls_process_with_policy(eap_handler_t *handler, eaptls_authorize_t authorize, void *arg)
+ {
+ 	tls_session_t *tls_session = (tls_session_t *) handler->opaque;
+ 	EAPTLS_PACKET	*tlspacket;
+@@ -1111,7 +1125,7 @@
+ 	/*
+ 	 *	Continue the handshake.
+ 	 */
+-	status = eaptls_operation(status, handler);
++	status = eaptls_operation(status, handler, authorize, arg);
+ 	if (status == FR_TLS_SUCCESS) {
+ #define MAX_SESSION_SIZE (256)
+ 		VALUE_PAIR *vps;
+--- a/src/modules/rlm_eap/libeap/eap_tls.h
++++ b/src/modules/rlm_eap/libeap/eap_tls.h
+@@ -55,7 +55,9 @@
+ /*
+  *	Externally exported TLS functions.
+  */
++typedef bool (*eaptls_authorize_t)(eap_handler_t *handler, void *arg);
+ fr_tls_status_t eaptls_process(eap_handler_t *handler);
++fr_tls_status_t eaptls_process_with_policy(eap_handler_t *handler, eaptls_authorize_t authorize, void *arg);
+ 
+ int	eaptls_success(eap_handler_t *handler, int peap_flag) CC_HINT(nonnull);
+ int	eaptls_fail(eap_handler_t *handler, int peap_flag) CC_HINT(nonnull);
+--- a/src/modules/rlm_eap/types/rlm_eap_tls/rlm_eap_tls.c
++++ b/src/modules/rlm_eap/types/rlm_eap_tls/rlm_eap_tls.c
+@@ -43,6 +43,7 @@
+ static CONF_PARSER module_config[] = {
+ 	{ "tls", FR_CONF_OFFSET(PW_TYPE_STRING, rlm_eap_tls_t, tls_conf_name), NULL },
+ 	{ "virtual_server", FR_CONF_OFFSET(PW_TYPE_STRING, rlm_eap_tls_t, virtual_server), NULL },
++	{ "authorize_before_success", FR_CONF_OFFSET(PW_TYPE_BOOLEAN, rlm_eap_tls_t, authorize_before_success), "no" },
+ 	{ "configurable_client_cert", FR_CONF_OFFSET(PW_TYPE_BOOLEAN, rlm_eap_tls_t, configurable_client_cert), NULL },
+ 	CONF_PARSER_TERMINATOR
+ };
+@@ -69,6 +70,12 @@
+ 
+ 	if (!inst->tls_conf) {
+ 		ERROR("rlm_eap_tls: Failed initializing SSL context");
++		return -1;
++	}
++
++	if (inst->authorize_before_success &&
++	    (!inst->virtual_server || inst->configurable_client_cert)) {
++		ERROR("authorize_before_success requires a policy server and mandatory client certificates");
+ 		return -1;
+ 	}
+ 
+@@ -130,6 +137,52 @@
+ 	return 1;
+ }
+ 
++static bool authorize_certificate(eap_handler_t *handler, void *arg)
++{
++	rlm_eap_tls_t const *inst = arg;
++	REQUEST *request = handler->request;
++	bool const pre_success = inst->authorize_before_success;
++	bool accepted;
++	VALUE_PAIR *vp;
++	REQUEST *fake;
++
++	/* create a fake request */
++	fake = request_alloc_fake(request);
++	if (!fake) return false;
++	rad_assert(!fake->packet->vps);
++
++	fake->eap_inner_tunnel = true;
++
++	fake->packet->vps = fr_pair_list_copy(fake->packet, request->packet->vps);
++	/* In this flight the verifier may have just collected the certificate. */
++	if (pre_success && handler->certs) {
++		fr_pair_add(&fake->packet->vps, fr_pair_list_copy(fake->packet, handler->certs));
++	}
++
++	/* set the virtual server to use */
++	if ((vp = fr_pair_find_by_num(request->config, PW_VIRTUAL_SERVER, 0, TAG_ANY)) != NULL) {
++		fake->server = vp->vp_strvalue;
++	} else {
++		fake->server = inst->virtual_server;
++	}
++
++	RDEBUG2("Validating certificate");
++	rad_virtual_server(fake, false);
++
++	accepted = fake->reply->code == PW_CODE_ACCESS_ACCEPT;
++	if (pre_success && fake->reply->vps) {
++		/* This policy hook makes a decision only, before the final reply. */
++		REDEBUG("Pre-success certificate policy must not generate reply attributes");
++		accepted = false;
++	}
++	if (!pre_success) {
++		fr_pair_list_mcopy_by_num(request->reply, &request->reply->vps,
++					 &fake->reply->vps, 0, 0, TAG_ANY);
++	}
++	talloc_free(fake);
++	return accepted;
++}
++
+ /*
+  *	Do authentication, by letting EAP-TLS do most of the work.
+  */
+@@ -139,11 +192,11 @@
+ 	int ret;
+ 	tls_session_t *tls_session = (tls_session_t *) handler->opaque;
+ 	REQUEST *request = handler->request;
+-	rlm_eap_tls_t *inst;
+-
+-	inst = type_arg;
+-
+-	status = eaptls_process(handler);
++	rlm_eap_tls_t *inst = type_arg;
++	bool pre_success = inst->authorize_before_success;
++
++	status = pre_success ? eaptls_process_with_policy(handler, authorize_certificate, inst)
++			     : eaptls_process(handler);
+ 	if ((status == FR_TLS_INVALID) || (status == FR_TLS_FAIL)) {
+ 		REDEBUG("[eaptls process] = %s", fr_int2str(fr_tls_status_table, status, "<INVALID>"));
+ 	} else {
+@@ -164,43 +217,16 @@
+ 	 *	it accepts the certificates, too.
+ 	 */
+ 	case FR_TLS_SUCCESS:
+-		if (inst->virtual_server) {
+-			VALUE_PAIR *vp;
+-			REQUEST *fake;
+-
+-			/* create a fake request */
+-			fake = request_alloc_fake(request);
+-			rad_assert(!fake->packet->vps);
+-
+-			fake->eap_inner_tunnel = true;
+-
+-			fake->packet->vps = fr_pair_list_copy(fake->packet, request->packet->vps);
+-
+-			/* set the virtual server to use */
+-			if ((vp = fr_pair_find_by_num(request->config, PW_VIRTUAL_SERVER, 0, TAG_ANY)) != NULL) {
+-				fake->server = vp->vp_strvalue;
+-			} else {
+-				fake->server = inst->virtual_server;
+-			}
+-
+-			RDEBUG2("Validating certificate");
+-			rad_virtual_server(fake, false);
+-
+-			/* copy the reply vps back to our reply */
+-			fr_pair_list_mcopy_by_num(request->reply, &request->reply->vps,
+-				  &fake->reply->vps, 0, 0, TAG_ANY);
+-
+-			/* reject if virtual server didn't return accept */
+-			if (fake->reply->code != PW_CODE_ACCESS_ACCEPT) {
+-				RDEBUG2("Certificate rejected by the virtual server");
+-				talloc_free(fake);
++		if (pre_success) {
++			if (!tls_session->authentication_success) {
+ 				eaptls_fail(handler, 0);
+ 				ret = 0;
+ 				goto done;
+ 			}
+-
+-			talloc_free(fake);
+-			/* success */
++		} else if (inst->virtual_server && !authorize_certificate(handler, inst)) {
++			eaptls_fail(handler, 0);
++			ret = 0;
++			goto done;
+ 		}
+ 
+ 		/*
+--- a/src/modules/rlm_eap/types/rlm_eap_tls/rlm_eap_tls.h
++++ b/src/modules/rlm_eap/types/rlm_eap_tls/rlm_eap_tls.h
+@@ -46,6 +46,7 @@
+ 	/*
+ 	 * 	Configurable EAP-TLS-Require-Client-Cert
+ 	 */
++	bool authorize_before_success;
+ 	bool configurable_client_cert;
+ } rlm_eap_tls_t;
+ 

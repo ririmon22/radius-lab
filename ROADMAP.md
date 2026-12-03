@@ -29,7 +29,7 @@ Phase 02への移行条件は、STEP 17の理解度確認、合意済みの文�
 
 | Phase | 対象 | 着手・完了条件 | 状態 |
 |---|---|---|---|
-| 0 | 既存Level 0。IEEE 802.1X、RADIUS/UDP、EAP-TLS 1.3、相互X.509、接続ポリシー、許可・拒否、状態管理 | 07-C再開レビュー後、STEP 08〜12を既存計画どおり完了 | STEP 07-C中断中 |
+| 0 | 既存Level 0。IEEE 802.1X、RADIUS/UDP、EAP-TLS 1.3、相互X.509、接続ポリシー、許可・拒否、状態管理 | 07-Cの結果レビューと受入判定後、STEP 08〜12を既存計画どおり実施 | STEP 07-CのTLS 1.3／OCSP成立性を実測済み |
 | 1 | A・B間MKA。事前共有CAK／CKN、Peer検出、Key Server選出、ICK／KEK導出、SAK配送、SA設定 | Phase 0レビュー後。認証用EAPOLとの共存を確認 | 未実施 |
 | 2 | Linux Kernel MACsec。A・Bで終端、Switchは暗号文を透過転送 | Phase 1のMKAが成立。双方向通信、SAK更新、リプレイ防止、平文の遮断を確認 | 未実施 |
 | 3 | TLSトンネル型EAP。TEAP等の固定ソースを比較し、追加メッセージとEAP結果の連携を設計 | Phase 2レビュー後。標準仕様と独自拡張を明示し、TLS 1.3構成を実測 | 未実施 |

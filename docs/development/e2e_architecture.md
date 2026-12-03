@@ -57,12 +57,12 @@ Phase 3の形式候補は版・型・識別子・長さを持つ境界付きメ�
 | STEP 01〜06 | homelab調査、QEMU設計、固定版OSS調査、C・IPC・状態管理設計、TLS/PKIとLevel 0試験IDを再利用。旧Switch終端方式の将来図・鍵配置はこの設計に置き換える。 |
 | STEP 07-A | 4VMのKVM、Ubuntu 24.04 Switch／Ubuntu 22.04 RADIUS／AlmaLinux A・B、3本のUnix Socket、シリアル、QMP、qcow2、pcapを再利用。ソケット実断時のcarrier維持、QMP監視の責務分離、時刻ドリフトは継続課題。 |
 | STEP 07-B | wpa_supplicant 2.12、hostapd 2.12.1、専用OpenSSL 3.5.10、nftables/libmnl/libnftnlをビルド・測定済み。OVS 3.7.1のユーザー空間OVSDB／OpenFlow補助試験済み。OVS Kernel Datapathは脆弱性評価待ち。両方式の最終選定は未決。 |
-| STEP 07-C | 署名済みFreeRADIUS 4.0-alpha1のビルドと初期化障害の切り分け済み。alpha1・確認した開発固定点はOCSP callbackがコンパイル除外のため、正式な相互運用と採用は保留。hostapd内蔵RADIUSで隔離した有線NAS経由のTLS 1.3、保護成功、MPPE照合と拒否ケースを観測したが、今回確定したFreeRADIUS利用方針では比較証跡として使う。最後の再試験は正常stapleの期限切れで中断。4VM実配線、独立した認可、構造化ログの統合は未実施。 |
+| STEP 07-C | FreeRADIUS 3.2.11の限定改修と専用OpenSSL 3.5.10でOCSP Stapling、保護成功前の登録認可、A/Bの独立したEAP-TLS 1.3を4VM実配線で確認した。4系とhostapd内蔵RADIUSは比較証跡として再利用する。正式採用とRFC 9190の異常経路はレビュー待ち。 [実測と残件](level0_step07c_radius_feasibility.md) |
 | ローカル資産 | `run-07a-*`、`run-07b-*`、`run-07c-01` と署名・実測証跡を維持。07-Cの停止記録は未確認。作業コピーの取得や再起動時は状態を確認し、元のoverlay・ISO・証跡を保持する。 |
 
 ## Phase 0の残作業
 
-1. **次はSTEP 07-Cの再開レビュー。** 署名・セキュリティ修正を確認したFreeRADIUSでstaplingを成立させる。現行4系で不可なら、3.2.11の限定改修または上流修正版の比較を行う。hostapd比較結果は代替実測として保持する。新鮮なstaple、CRL、時刻を正対照とし、RFC 9190要件を満たす署名、鮮度、属性とログを確認する。
+1. **次はSTEP 07-Cの結果レビュー。** FreeRADIUS 3.2.11の2パッチ、OCSP更新運用、RFC 9190の保護失敗経路を確認し、正式採用とSTEP 08移行を判定する。 [実測と残件](level0_step07c_radius_feasibility.md)
 2. **STEP 08〜09。** 元のTLS-01〜08・L0-T01〜11に従い、S–Rを含む4VM配線でA・Bの独立認証と負試験、RADIUS属性、認可と遮断を検証。監視断、リンク断、Controller停止、期限、迂回をカウンタと送受信で確認する。
 3. **STEP 10〜12。** Cの統括アプリを実装し、統合・異常・復旧を検証して結果をレビューする。Phase 1はこのゲートの承認後に着手。
 

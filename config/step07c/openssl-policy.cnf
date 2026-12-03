@@ -1,0 +1,11 @@
+openssl_conf = initialize
+[initialize]
+ssl_conf = policies
+[policies]
+system_default = tls13
+[tls13]
+MinProtocol = TLSv1.3
+MaxProtocol = TLSv1.3
+Ciphersuites = TLS_AES_128_GCM_SHA256
+Groups = P-256
+SignatureAlgorithms = ecdsa_secp256r1_sha256

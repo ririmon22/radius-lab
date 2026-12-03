@@ -1,0 +1,29 @@
+[ca]
+default_ca = local
+
+[local]
+database = index
+new_certs_dir = issued
+serial = serial
+certificate = ca.pem
+private_key = ca.key
+default_md = sha256
+default_days = 7
+default_crl_days = 2
+policy = common
+unique_subject = no
+
+[common]
+commonName = supplied
+
+[server]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:radius.level0.test
+authorityInfoAccess = OCSP;URI:http://127.0.0.1:8888
+
+[client]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = clientAuth

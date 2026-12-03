@@ -6,13 +6,13 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "step07a"))
-from lab import qmp, run_path
+from lab import NODES, qmp, run_path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=run_path)
-    parser.add_argument("node", choices=("switch", "a", "b"))
+    parser.add_argument("node", choices=NODES)
     parser.add_argument("current", type=run_path)
     parser.add_argument("replacement", type=run_path)
     parser.add_argument("--open-locked-tray", action="store_true",

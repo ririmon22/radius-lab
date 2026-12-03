@@ -289,3 +289,9 @@ A/BのSupplicantとOpenSSL CLIの動的リンク先は `/home/lab/step07b-r2/ope
 起動・停止は `lab.py`、ISO交換は `swap_bundle.py`、シリアル採取は `guest_command.py` を使用。07-Bの起動済みゲストは全試行でQMP正常停止を確認し、overlayチェーンを検査した。07-Aの基準と07-B稼働中・全停止後を比較し、リンク、アドレス、IPv4/IPv6の経路・ルールの6区分すべてが一致した。
 
 ローカル証跡の主なファイルは `run-07b-01/{build-result,probe-retry-03,ctrl-result-05}.json`、`run-07b-alma-02/{a,b}-build-evidence.json`、`run-07b-alma-02/{a,b}-ctrl-result.json`、`run-07b-alma-02/{switch-binary-results,bridge-clean-verify,ovs-kernel-module-cleanup}.json`、`run-07b-switch-02/ovs-control-result.json`。ホスト比較は `host-step07b-active` と `host-step07b-final`。署名資料、ビルドログ、生証跡、ISOとoverlayはGit除外領域に保存し、公開成果物はスクリプト・設定テンプレート、入力ハッシュ台帳、実測の要約とする。
+
+## 10. STEP 07-C RADIUS実現性検証
+
+RADIUS候補の配布物照合、隔離構築、RFC 9190の受入判定、実測と残件は[STEP 07-C RADIUS実現性検証](level0_step07c_radius_feasibility.md)に記録する。07-Bまでの試験記録は各実行時点の状態を示す。
+
+再開後、署名済みFreeRADIUS 3.2.11の限定改修をUbuntu 22.04の既存RADIUS VMでビルドし、専用OpenSSL 3.5.10へリンクした。直接署名リーフのOCSP、クライアントCRL、保護成功通知、登録拒否、外部NASとの相互運用を確認した。採用とSTEP 08への移行は[試験結果と残件](level0_step07c_radius_feasibility.md)のレビューで判定する。

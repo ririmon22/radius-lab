@@ -1,0 +1,117 @@
+--- a/src/include/tls-h
++++ b/src/include/tls-h
+@@ -396,6 +396,7 @@
+ 	 */
+ 	uint32_t	fragment_size;
+ 	uint32_t	buffer_size;
++	char const	*ocsp_staple_file;
+ 	bool		check_crl;
+ 	bool		check_all_crl;
+ 	bool		allow_expired_crl;
+--- a/src/main/tls.c
++++ b/src/main/tls.c
+@@ -1620,6 +1620,76 @@
+ };
+ #endif
+ 
++#if defined(HAVE_OPENSSL_OCSP_H) && !defined(OPENSSL_NO_OCSP)
++/*
++ * The PoC uses one directly issued server certificate and a locally published
++ * DER response. The publisher must replace the file atomically.
++ */
++static int tls_server_ocsp_staple(SSL *ssl, void *arg)
++{
++	fr_tls_server_conf_t const *conf = arg;
++	unsigned char der[16384];
++	unsigned char const *cursor = der;
++	unsigned char *encoded = NULL;
++	X509_STORE *store = SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl));
++	X509 *leaf = SSL_get_certificate(ssl);
++	X509 *issuer = NULL;
++	X509_STORE_CTX *lookup = NULL;
++	OCSP_RESPONSE *response = NULL;
++	OCSP_BASICRESP *basic = NULL;
++	OCSP_CERTID *id = NULL;
++	ASN1_GENERALIZEDTIME *this_update = NULL, *next_update = NULL;
++	FILE *file;
++	size_t size;
++	bool complete;
++	int status, index, encoded_size;
++	int result = SSL_TLSEXT_ERR_ALERT_FATAL;
++
++	file = fopen(conf->ocsp_staple_file, "rb");
++	if (!file) goto finish;
++	size = fread(der, 1, sizeof(der), file);
++	complete = feof(file) && !ferror(file);
++	fclose(file);
++	if (!complete || !size || !store || !leaf) goto finish;
++
++	response = d2i_OCSP_RESPONSE(NULL, &cursor, (long)size);
++	if (!response || cursor != der + size) goto finish;
++	if (OCSP_response_status(response) != OCSP_RESPONSE_STATUS_SUCCESSFUL) goto finish;
++	basic = OCSP_response_get1_basic(response);
++	if (!basic || OCSP_basic_verify(basic, NULL, store, 0) != 1) goto finish;
++
++	lookup = X509_STORE_CTX_new();
++	if (!lookup || X509_STORE_CTX_init(lookup, store, leaf, NULL) != 1) goto finish;
++	if (X509_STORE_CTX_get1_issuer(&issuer, lookup, leaf) != 1) goto finish;
++	/* The fixture uses the RFC 5019 SHA-1 CertID, not a SHA-1 signature. */
++	id = OCSP_cert_to_id(NULL, leaf, issuer);
++	if (!id) goto finish;
++	index = OCSP_resp_find(basic, id, -1);
++	if (index < 0 || OCSP_resp_find(basic, id, index) >= 0) goto finish;
++	if (!OCSP_resp_find_status(basic, id, &status, NULL, NULL, &this_update, &next_update)) goto finish;
++	if (status != V_OCSP_CERTSTATUS_GOOD || !this_update || !next_update) goto finish;
++	if (OCSP_check_validity(this_update, next_update, 0, -1) != 1) goto finish;
++	if (ASN1_TIME_compare(this_update, next_update) != -1) goto finish;
++
++	encoded_size = i2d_OCSP_RESPONSE(response, &encoded);
++	if (encoded_size <= 0 || SSL_set_tlsext_status_ocsp_resp(ssl, encoded, encoded_size) != 1) goto finish;
++	encoded = NULL; /* OpenSSL owns the buffer after registration. */
++	result = SSL_TLSEXT_ERR_OK;
++
++finish:
++	OPENSSL_free(encoded);
++	OCSP_CERTID_free(id);
++	X509_STORE_CTX_free(lookup);
++	X509_free(issuer);
++	OCSP_BASICRESP_free(basic);
++	OCSP_RESPONSE_free(response);
++	if (result != SSL_TLSEXT_ERR_OK) {
++		ERROR("Configured server OCSP staple is unavailable or invalid");
++	}
++	return result;
++}
++#endif
++
+ static CONF_PARSER tls_server_config[] = {
+ 	{ "verify_depth", FR_CONF_OFFSET(PW_TYPE_INTEGER, fr_tls_server_conf_t, verify_depth), "0" },
+ 	{ "CA_path", FR_CONF_OFFSET(PW_TYPE_FILE_INPUT | PW_TYPE_DEPRECATED, fr_tls_server_conf_t, ca_path), NULL },
+@@ -1642,6 +1712,7 @@
+ 	{ "include_length", FR_CONF_OFFSET(PW_TYPE_BOOLEAN, fr_tls_server_conf_t, include_length), "yes" },
+ 	{ "auto_chain", FR_CONF_OFFSET(PW_TYPE_BOOLEAN, fr_tls_server_conf_t, auto_chain), "yes" },
+ 	{ "disable_single_dh_use", FR_CONF_OFFSET(PW_TYPE_BOOLEAN, fr_tls_server_conf_t, disable_single_dh_use), NULL },
++	{ "ocsp_staple_file", FR_CONF_OFFSET(PW_TYPE_STRING, fr_tls_server_conf_t, ocsp_staple_file), NULL },
+ 	{ "check_crl", FR_CONF_OFFSET(PW_TYPE_BOOLEAN, fr_tls_server_conf_t, check_crl), "no" },
+ #ifdef X509_V_FLAG_CRL_CHECK_ALL
+ 	{ "check_all_crl", FR_CONF_OFFSET(PW_TYPE_BOOLEAN, fr_tls_server_conf_t, check_all_crl), "no" },
+@@ -4838,6 +4909,19 @@
+ 	}
+ #endif
+ 
++	if (conf->ocsp_staple_file) {
++#if defined(HAVE_OPENSSL_OCSP_H) && !defined(OPENSSL_NO_OCSP)
++		if (SSL_CTX_set_tlsext_status_cb(ctx, tls_server_ocsp_staple) != 1 ||
++		    SSL_CTX_set_tlsext_status_arg(ctx, conf) != 1) {
++			ERROR("Failed registering server OCSP staple callback");
++			return NULL;
++		}
++#else
++		ERROR("Server OCSP stapling requires OCSP support in OpenSSL");
++		return NULL;
++#endif
++	}
++
+ 	/*
+ 	 *	Set verify modes
+ 	 *	Always verify the peer certificate
