@@ -1,5 +1,7 @@
 # Level 0 STEP 05 — ソフトウェア基本設計
 
+> 本書はPhase 0のソフトウェア設計。Phase 1以降のOSS改修と責務は[端末間保護の設計](e2e_architecture.md)を参照。
+
 変更履歴（2026-12-02） — RFC 9190を基本プロファイルとする方針によりTLS 1.3を第一候補に変更。TLS 1.2はユーザー承認後の独立した互換性・切り分け試験に限定する。[TLS 1.3追加調査・試験条件](level0_step03_tls13_profile.md)
 
 状態：レビュー案。STEP 04承認済み。図、ファイル名、インターフェース、時間設定は設計候補。構築・本実装・動作試験は未実施。Level 0ではIEEE 802.1X・RADIUS・EAP-TLSと平文試験通信の転送制御を扱う。Linux Bridge＋nftablesを実装順の第一候補、OVS＋OpenFlowを第二候補とし、採用方式はレビューと比較試験で決める。 [STEP 04基本設計](level0_step04_system_design.md) · [STEP 03 Switch比較](level0_step03_oss_selection.md) · [STEP 03 認証OSS調査](level0_step03_authentication_oss.md)

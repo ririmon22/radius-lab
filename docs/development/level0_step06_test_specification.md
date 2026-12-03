@@ -1,5 +1,7 @@
 # Level 0 STEP 06 — 試験仕様
 
+> 本書の試験IDはPhase 0で維持する。Phase 1以降は[端末間保護の検証計画](e2e_verification_plan.md)を用いる。
+
 状態：レビュー案。全ケース未実施。TLS 1.3／RFC 9190を第一候補とする。TLS 1.2の成立試験は、原因と証跡を提示して別途承認を得た場合のみ実施。Level 0の平文一般通信はSYS-001・002の身元確認・認可・転送強制の部分検証。MACsecやMKAの実装や合否は将来レベルで扱う。 [詳細設計](level0_step06_detailed_design.md) · [ビルド仕様](level0_build_specification.md) · [TLS 1.3調査](level0_step03_tls13_profile.md) · [既存試験候補](level0_codex_plan.md)
 
 ## 1. 共通前提・入力・判定

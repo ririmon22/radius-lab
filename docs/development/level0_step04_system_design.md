@@ -1,5 +1,7 @@
 # Level 0 STEP 04 — システム基本設計
 
+> 本書はPhase 0の設計。将来レベルの終端・鍵配置は[端末間保護の設計](e2e_architecture.md)に従う。
+
 変更履歴（2026-12-02） — RFC 9190を基本プロファイルとする方針によりTLS 1.3を第一候補に変更。TLS 1.2はユーザー承認後の独立した互換性・切り分け試験に限定する。[TLS 1.3追加調査・試験条件](level0_step03_tls13_profile.md)
 
 状態：レビュー案。STEP 03で承認されたOSS比較を設計の入力とする。環境構築、設定適用、本実装、試験は未実施。本文中の設定値と制御方法は候補。
@@ -8,7 +10,7 @@
 
 A・BがそれぞれEAP-TLSでRADIUSサーバーと相互認証し、サーバーの接続ポリシーで許可され、Switchが両端の現在の認可を実データパスに適用したときに、A・B間の試験通信が双方向で成立することを確認する。認証失敗、ポリシー拒否、判定不能、転送適用失敗を別に診断する。Linux Switch VMの候補は **構成A（hostapd＋Linux Bridge＋nftables）** と **構成B（hostapd＋OVS＋OpenFlow）**。実装順は比較と設計レビュー後に決める。
 
-Level 0の試験データは平文の合成データ。結果はSYS-001・002の身元確認・認可・転送制御の部分検証として扱う。両リンクのMACsec保護を含む合否は将来レベルの検証で判断する。資格情報は試験用X.509を使用し、IEEE 802.1AR完全準拠の判定は将来の機器ID設計に持ち越す。 [システム要求仕様](../02_system_requirements/requirements.md) · [開発計画](level0_codex_plan.md) · [STEP 03の比較調査](level0_step03_oss_selection.md)
+Level 0の試験データは平文の合成データ。結果はSYS-001・002の身元確認・認可・転送制御の部分検証として扱う。A・B間のMACsec保護を含む合否はPhase 2以降の検証で判断する。資格情報は試験用X.509を使用し、IEEE 802.1AR完全準拠の判定は将来の機器ID設計に持ち越す。 [システム要求仕様](../02_system_requirements/requirements.md) · [開発計画](level0_codex_plan.md) · [STEP 03の比較調査](level0_step03_oss_selection.md)
 
 ## 2. システム構成図 · CON-02・05、FUNC-02〜04
 
@@ -344,10 +346,9 @@ pcapの時刻はQEMU仮想クロックを含むため、ゲストUTCと直接同
 
 [Phase 01の要求](../01_requirements/requirements.md) · [Phase 02のシステム要求](../02_system_requirements/requirements.md) · [未決事項](../01_requirements/open_issues.md) · [Level 0の試験候補](level0_codex_plan.md)
 
-## 18. 将来レベルへの拡張とレビュー
+## 18. 将来Phaseへの拡張とレビュー
 
-- MKAとMACsecでは、認証・認可に両アクセスリンクの保護状態を加える。親NICで制御を処理し、復号側MACsec論理IFだけをBridgeまたはOVSへ加入させる候補。SA喪失、平文迂回、両方向の再暗号化を独立に検証する。 [IEEE 802.1AE](https://1.ieee802.org/security/802-1ae/) · [Linux v6.8 MACsec実装](https://github.com/torvalds/linux/blob/v6.8/drivers/net/macsec.c)
-- 将来の接続ポリシーとAttestationは、セッション世代に紐づく追加の認可入力として検討する。評価の鮮度、不明・失敗時の扱い、限定通信、SAを維持したままの更新を別に設計する。 [RFC 9334](https://www.rfc-editor.org/rfc/rfc9334.html) · [Attestationの設計検討](../design_studies/attestation_timing.md)
-- RFCリポジトリの段階別計画に従い、Level 1以降の実装・試験条件は別途レビューする。 [段階別開発計画](https://github.com/ririmon22/RFC/blob/d4a4a0b658ca5e126e8cc03f7be16632e4784a07/implementation/RADIUS実験_段階別開発計画とシーケンス.md)
+- Phase 1〜2ではMKAとMACsecをA・Bで終端し、Switchは認証と透過転送を担う。Phase 3〜5ではトンネル内の評価と鍵配送を追加する。仕様と追加試験は[端末間保護の設計](e2e_architecture.md)と[検証計画](e2e_verification_plan.md)を参照。
+- 旧案のSwitchによる復号・再暗号化、復号側MACsec IFのBridge／OVS収容は変更前の設計。Phase 0のデータパス候補と既存試験は継続する。
 
 STEP 04のレビューでは、13節の判定境界と15節の故障時動作を重点とする。Level 3の確認質問は「有効な証明書を持つ未登録端末について、どの判定が成功し、何を根拠に一般通信を遮断したと判断するか」と「Controller停止後の残存許可を方式別にどう観測するか」。回答・評価・補足はレビュー後に記録する。STEP 05の着手、実装順、環境構築はそれぞれ該当する承認を待つ。

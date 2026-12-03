@@ -1,5 +1,7 @@
 # Remote Attestation の実施タイミング比較
 
+> 本書は方式比較の履歴。新方針では方式CをPhase 4で採用し、試験範囲と依存関係は[端末間保護の設計](../development/e2e_architecture.md)に従う。
+
 - 状態：設計検討中（方式未決定）
 - 対象：IEEE 802.1X / RADIUS（EAP-TLS）/ MKA / IEEE 802.1AE / TPM・SPDM
 - 目的：デバイス認証と健全性検証を組み合わせる際、Attestationをどの段階に配置できるか整理する。
