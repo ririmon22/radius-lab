@@ -23,7 +23,7 @@ class AdmissionTrial(Trial):
     def initialize(self):
         for role in ROLES:
             self.cmd(role, f"umask 077; mkdir -m 700 {self.base}")
-        self.launch("radius", "radius", f"bash {MEDIA}/start_admission_radius.sh {self.base}/radius {self.mode}")
+        self.start_radius()
         self.cmd("radius", "for i in {1..40}; do ss -Hlun | grep -q '198.18.20.2:1812' "
                  "&& break; sleep .1; done; ss -Hlun | grep '198.18.20.2:1812'")
         nas = self.base + "/nas"
@@ -56,6 +56,9 @@ class AdmissionTrial(Trial):
             self.start_peer(side)
         time.sleep(1.2)
 
+    def start_radius(self):
+        self.launch("radius", "radius", f"bash {MEDIA}/start_admission_radius.sh {self.base}/radius {self.mode}")
+
     def status(self, open_state, decision=None):
         path = self.base
         expected = "applied" if open_state else "closed"
@@ -68,9 +71,9 @@ class AdmissionTrial(Trial):
             time.sleep(0.15)
         raise RuntimeError("Expected controller readback was not observed")
 
-    def exchange(self, name, allow):
+    def exchange(self, name, allow, status=None):
         result = self.record.setdefault("cases", {}).setdefault(name, {})
-        result["status"] = self.status(allow)
+        result["status"] = self.status(allow) if status is None else status
         result["before"] = self.nft("-j list table bridge rlab10")
         with ThreadPoolExecutor(max_workers=2) as pool:
             def probe(side):

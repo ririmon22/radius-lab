@@ -4,6 +4,7 @@ set -euo pipefail
 umask 077
 work=${1:?new private directory required}
 mode=${2:?allow, deny-b or expire required}
+controller=${3:-}
 media=/mnt/step07c
 prior=/home/lab/step09-trial08/radius
 ssl=/home/lab/step07c/openssl
@@ -32,4 +33,9 @@ PY
 export OPENSSL_CONF="$media/openssl-policy.cnf"
 export LD_LIBRARY_PATH="$ssl/lib:$prefix/lib"
 "$prefix/sbin/radiusd" -C -l stdout -d "$work/raddb" > "$work/config-check.log" 2>&1
+if [[ -n $controller ]]; then
+    printf '%s\n' "radiusd=$prefix/sbin/radiusd" "raddb=$work/raddb" \
+        "results=$work/decisions.jsonl" > "$work/controller.conf"
+    exec stdbuf -oL "$controller" "$work/controller.conf"
+fi
 exec timeout -k 5 200 "$prefix/sbin/radiusd" -f -l stdout -d "$work/raddb" > "$work/radius.log" 2>&1

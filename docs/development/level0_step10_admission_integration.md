@@ -1,5 +1,7 @@
 # STEP 10 認証・認可・NAS期限の連携
 
+製品用Cアプリを組み合わせた後続試験は[最終受入の確認](level0_step10_final_acceptance.md)を参照。
+
 基準は `194d462` と `85e080c`。[受入対応の実装と検証](level0_step10_acceptance_progress.md)の既存証跡を継続利用する。Linux Bridge＋nftables、FreeRADIUS 3.2.11＋STEP 07-C限定改修、承認済みEAP-TLS 1.3プロファイルを使用した。STEP 10全体の受入は保留。
 
 ## 実装と信頼境界
