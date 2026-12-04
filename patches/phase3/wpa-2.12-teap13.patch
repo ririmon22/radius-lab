@@ -1,0 +1,277 @@
+--- a/src/eap_peer/eap_teap.c
++++ b/src/eap_peer/eap_teap.c
+@@ -14,6 +14,9 @@
+ #include "eap_i.h"
+ #include "eap_tls_common.h"
+ #include "eap_config.h"
++#include "crypto/rlab_teap13.h"
++
++SSL *rlab_teap_ssl(struct tls_connection *conn);
+ 
+ 
+ static void eap_teap_deinit(struct eap_sm *sm, void *priv);
+@@ -50,6 +53,7 @@
+ 	u8 simck_msk[EAP_TEAP_SIMCK_LEN];
+ 	u8 simck_emsk[EAP_TEAP_SIMCK_LEN];
+ 	int simck_idx;
++	bool binding_verified;
+ 	bool cmk_emsk_available;
+ 
+ 	struct wpabuf *pending_phase2_req;
+@@ -151,17 +155,9 @@
+ 
+ static int eap_teap_derive_msk(struct eap_teap_data *data)
+ {
+-	wpa_printf(MSG_DEBUG, "EAP-TEAP: Derive MSK/EMSK (n=%d)",
+-		   data->simck_idx);
+-	wpa_hexdump(MSG_DEBUG, "EAP-TEAP: S-IMCK[n]", data->simck,
+-		    EAP_TEAP_SIMCK_LEN);
+-
+-	if (eap_teap_derive_eap_msk(data->tls_cs, data->simck,
+-				    data->key_data) < 0 ||
+-	    eap_teap_derive_eap_emsk(data->tls_cs, data->simck,
+-				     data->emsk) < 0)
+-		return -1;
+-	data->success = 1;
++	if (teap13_keys(rlab_teap_ssl(data->ssl.conn), data->simck,
++			data->key_data, data->emsk))
++		return -1;
+ 	return 0;
+ }
+ 
+@@ -171,10 +167,7 @@
+ {
+ 	int res;
+ 
+-	/* RFC 7170, Section 5.1 */
+-	res = tls_connection_export_key(sm->ssl_ctx, data->ssl.conn,
+-					TEAP_TLS_EXPORTER_LABEL_SKS, NULL, 0,
+-					data->simck, EAP_TEAP_SIMCK_LEN);
++	res = teap13_seed(rlab_teap_ssl(data->ssl.conn), data->simck);
+ 	if (res)
+ 		return res;
+ 	wpa_hexdump_key(MSG_DEBUG,
+@@ -525,6 +518,20 @@
+ }
+ 
+ 
++static int rlab_teap_compound(struct eap_teap_data *data,
++			      const struct teap_tlv_crypto_binding *binding,
++			      const struct wpabuf *server, const struct wpabuf *peer,
++			      const u8 *cmk, u8 *out)
++{
++	_Static_assert(sizeof(*binding) == TEAP_BINDING, "Crypto-Binding size");
++	if (be_to_host16(binding->length) != TEAP_BINDING - 4)
++		return -1;
++	return teap13_mac(rlab_teap_ssl(data->ssl.conn), cmk, (const u8 *) binding,
++			  server ? wpabuf_head(server) : NULL, server ? wpabuf_len(server) : 0,
++			  peer ? wpabuf_head(peer) : NULL, peer ? wpabuf_len(peer) : 0, out);
++}
++
++
+ static int eap_teap_write_crypto_binding(
+ 	struct eap_teap_data *data,
+ 	struct teap_tlv_crypto_binding *rbind,
+@@ -553,12 +560,12 @@
+ 	os_memset(rbind->msk_compound_mac, 0, EAP_TEAP_COMPOUND_MAC_LEN);
+ 
+ 	if (cmk_msk &&
+-	    eap_teap_compound_mac(data->tls_cs, rbind, data->server_outer_tlvs,
++	    rlab_teap_compound(data, rbind, data->server_outer_tlvs,
+ 				  data->peer_outer_tlvs, cmk_msk,
+ 				  rbind->msk_compound_mac) < 0)
+ 		return -1;
+ 	if (cmk_emsk &&
+-	    eap_teap_compound_mac(data->tls_cs, rbind, data->server_outer_tlvs,
++	    rlab_teap_compound(data, rbind, data->server_outer_tlvs,
+ 				  data->peer_outer_tlvs, cmk_emsk,
+ 				  rbind->emsk_compound_mac) < 0)
+ 		return -1;
+@@ -621,28 +628,16 @@
+ 	}
+ 
+ out:
+-	if (data->teap_compat == TEAP_FREERADIUS) {
+-		u8 tmp_simck[EAP_TEAP_SIMCK_LEN];
+-		u8 tmp_cmk[EAP_TEAP_CMK_LEN];
+-
+-		wpa_printf(MSG_DEBUG,
+-			   "EAP-TEAP: FreeRADIUS compatibility: use S-IMCK_MSK[j-1] and S-IMCK_EMSK[j-1] based on MSK/EMSK derivations instead of a single selected S-IMCK[j-1]");
+-		res = eap_teap_derive_imck(data->tls_cs, data->simck_msk,
+-					   msk, msk_len, emsk, emsk_len,
+-					   data->simck_msk, cmk_msk,
+-					   tmp_simck, tmp_cmk);
+-		if (emsk)
+-			res = eap_teap_derive_imck(data->tls_cs,
+-						   data->simck_emsk,
+-						   msk, msk_len, emsk, emsk_len,
+-						   tmp_simck, tmp_cmk,
+-						   data->simck_emsk, cmk_emsk);
+-	} else {
+-		res = eap_teap_derive_imck(data->tls_cs, data->simck,
+-					   msk, msk_len, emsk, emsk_len,
+-					   data->simck_msk, cmk_msk,
+-					   data->simck_emsk, cmk_emsk);
+-	}
++	if (msk_len != TEAP_KEY || (emsk && emsk_len != TEAP_KEY)) {
++		res = -1;
++		goto clear_keys;
++	}
++	res = teap13_chain(rlab_teap_ssl(data->ssl.conn), data->simck_msk,
++			   msk, msk_len, data->simck_msk, cmk_msk);
++	if (!res && emsk)
++		res = teap13_chain(rlab_teap_ssl(data->ssl.conn), data->simck_emsk,
++				   emsk, emsk_len, data->simck_emsk, cmk_emsk);
++clear_keys:
+ 	bin_clear_free(msk, msk_len);
+ 	bin_clear_free(emsk, emsk_len);
+ 	if (res == 0) {
+@@ -655,27 +650,16 @@
+ 
+ static int eap_teap_session_id(struct eap_teap_data *data)
+ {
+-	const size_t max_id_len = 100;
+-	int res;
+-
+ 	os_free(data->session_id);
+-	data->session_id = os_malloc(max_id_len);
++	data->session_id = os_malloc(TEAP_ID);
+ 	if (!data->session_id)
+ 		return -1;
+-
+-	data->session_id[0] = EAP_TYPE_TEAP;
+-	res = tls_get_tls_unique(data->ssl.conn, data->session_id + 1,
+-				 max_id_len - 1);
+-	if (res < 0 || (size_t) res >= max_id_len) {
++	if (teap13_id(rlab_teap_ssl(data->ssl.conn), data->session_id)) {
+ 		os_free(data->session_id);
+ 		data->session_id = NULL;
+-		wpa_printf(MSG_ERROR, "EAP-TEAP: Failed to derive Session-Id");
+-		return -1;
+-	}
+-
+-	data->id_len = 1 + res;
+-	wpa_hexdump(MSG_DEBUG, "EAP-TEAP: Derived Session-Id",
+-		    data->session_id, data->id_len);
++		return -1;
++	}
++	data->id_len = TEAP_ID;
+ 	return 0;
+ }
+ 
+@@ -696,7 +680,9 @@
+ 	u8 flags;
+ 	bool server_msk, server_emsk;
+ 
+-	if (eap_teap_validate_crypto_binding(data, cb) < 0 ||
++	if (bind_len != TEAP_BINDING || data->binding_verified ||
++	    !data->phase2_success ||
++	    eap_teap_validate_crypto_binding(data, cb) < 0 ||
+ 	    eap_teap_get_cmk(sm, data, cmk_msk, cmk_emsk) < 0)
+ 		return NULL;
+ 
+@@ -710,7 +696,7 @@
+ 	if (server_msk) {
+ 		u8 msk_compound_mac[EAP_TEAP_COMPOUND_MAC_LEN];
+ 
+-		if (eap_teap_compound_mac(data->tls_cs, cb,
++		if (rlab_teap_compound(data, cb,
+ 					  data->server_outer_tlvs,
+ 					  data->peer_outer_tlvs, cmk_msk,
+ 					  msk_compound_mac) < 0)
+@@ -732,7 +718,7 @@
+ 	if (server_emsk && data->cmk_emsk_available) {
+ 		u8 emsk_compound_mac[EAP_TEAP_COMPOUND_MAC_LEN];
+ 
+-		if (eap_teap_compound_mac(data->tls_cs, cb,
++		if (rlab_teap_compound(data, cb,
+ 					  data->server_outer_tlvs,
+ 					  data->peer_outer_tlvs, cmk_emsk,
+ 					  emsk_compound_mac) < 0)
+@@ -763,6 +749,8 @@
+ 	 * crypto binding to allow server to complete authentication.
+ 	 */
+ 
++	if (server_msk)
++		cmk_msk_ptr = cmk_msk;
+ 	if (server_emsk && data->cmk_emsk_available) {
+ 		wpa_printf(MSG_DEBUG, "EAP-TEAP: Selected S-IMCK_EMSK");
+ 		os_memcpy(data->simck, data->simck_emsk, EAP_TEAP_SIMCK_LEN);
+@@ -804,6 +792,7 @@
+ 		return NULL;
+ 	}
+ 
++	data->binding_verified = true;
+ 	return resp;
+ }
+ 
+@@ -1009,19 +998,14 @@
+ 		}
+ 	}
+ 
+-	if (data->result_success_done &&
+-	    tls_connection_get_own_cert_used(data->ssl.conn) &&
+-	    eap_teap_derive_msk(data) == 0) {
+-		/* Assume the server might accept authentication without going
+-		 * through inner authentication. */
+-		wpa_printf(MSG_DEBUG,
+-			   "EAP-TEAP: Client certificate used - server may decide to skip inner authentication");
+-		ret->methodState = METHOD_MAY_CONT;
+-		ret->decision = DECISION_COND_SUCC;
+-	}
+ 
+ done:
++	if (tlv.result == TEAP_STATUS_SUCCESS &&
++	    (!data->binding_verified || !data->phase2_success))
++		failed = 1;
+ 	if (failed) {
++		data->success = 0;
++		data->binding_verified = false;
+ 		tmp = eap_teap_tlv_result(TEAP_STATUS_FAILURE, 0);
+ 		resp = wpabuf_concat(tmp, resp);
+ 
+@@ -1045,8 +1029,8 @@
+ 	}
+ 
+ 	if (resp && tlv.result == TEAP_STATUS_SUCCESS && !failed &&
+-	    (tlv.crypto_binding || data->iresult_verified) &&
+-	    data->phase2_success) {
++	    data->binding_verified && data->phase2_success) {
++		data->success = 1;
+ 		/* Successfully completed Phase 2 */
+ 		wpa_printf(MSG_DEBUG,
+ 			   "EAP-TEAP: Authentication completed successfully");
+@@ -1515,6 +1499,8 @@
+ 	data->done_on_tx_completion = 0;
+ 	data->resuming = 1;
+ 	data->simck_idx = 0;
++	data->success = 0;
++	data->binding_verified = false;
+ 	return priv;
+ }
+ #endif
+--- a/src/crypto/tls_openssl.c
++++ b/src/crypto/tls_openssl.c
+@@ -4764,6 +4764,11 @@
+ #endif /* OPENSSL_NEED_EAP_FAST_PRF */
+ 
+ 
++SSL *rlab_teap_ssl(struct tls_connection *conn)
++{
++	return conn ? conn->ssl : NULL;
++}
++
+ int tls_connection_export_key(void *tls_ctx, struct tls_connection *conn,
+ 			      const char *label, const u8 *context,
+ 			      size_t context_len, u8 *out, size_t out_len)
+--- a/wpa_supplicant/Makefile
++++ b/wpa_supplicant/Makefile
+@@ -802,7 +802,7 @@
+ ifdef CONFIG_EAP_TEAP
+ # EAP-TEAP
+ SRC_EAP_TEAP = ../src/eap_peer/eap_teap.c
+-SRC_EAP_TEAP += ../src/eap_common/eap_teap_common.c
++SRC_EAP_TEAP += ../src/eap_common/eap_teap_common.c ../src/crypto/rlab_teap13.c
+ ifeq ($(CONFIG_EAP_TEAP), dyn)
+ CFLAGS += -DEAP_TEAP_DYNAMIC
+ EAPDYN += eap_teap.so

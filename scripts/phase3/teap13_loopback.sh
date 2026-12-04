@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Run inside a dedicated guest or an isolated network namespace.
+set -euo pipefail
+umask 077
+media=$(realpath "${1:?private synthetic STEP 07-C fixture directory required}")
+prefix=$(realpath "${2:?TEAP FreeRADIUS installation prefix required}")
+peer=$(realpath "${3:?TEAP eapol_test binary required}")
+work=$(realpath -m "${4:?new private trial directory required}")
+export OPENSSL_CONF="$media/openssl-policy.cnf"
+mkdir -m 700 "$work"
+cp -a "$prefix/etc/raddb" "$work/raddb"
+cd "$work/raddb"
+mv mods-enabled mods-unused
+mv sites-enabled sites-unused
+mkdir mods-enabled sites-enabled
+secret=$(cat "$media/radius.secret")
+cat > clients.conf <<CONFIG
+client probe {
+ ipaddr = 127.0.0.1
+ secret = $secret
+ require_message_authenticator = yes
+}
+CONFIG
+cat > mods-enabled/eap <<CONFIG
+eap {
+ default_eap_type = teap
+ tls-config lab {
+  private_key_file = $media/server.key
+  certificate_file = $media/server.pem
+  ca_file = $media/trust-crl.pem
+  check_crl = yes
+  check_all_crl = yes
+  ocsp_staple_file = $media/valid.ocsp
+  tls_min_version = "1.3"
+  tls_max_version = "1.3"
+  cipher_suites = "TLS_AES_128_GCM_SHA256"
+  group_list = "P-256"
+  sigalgs_list = "ecdsa_secp256r1_sha256"
+  cache {
+   enable = no
+  }
+ }
+ tls {
+  tls = lab
+  virtual_server = check-peer
+  authorize_before_success = yes
+ }
+ teap {
+  tls = lab
+  default_eap_type = tls
+  require_client_cert = yes
+  authority_identity = "radius.level0.test"
+  virtual_server = teap-inner
+ }
+}
+CONFIG
+cat > sites-enabled/teap <<'CONFIG'
+server teap-probe {
+ listen {
+  ipaddr = 127.0.0.1
+  port = 18130
+  type = auth
+ }
+ authorize {
+  eap
+ }
+ authenticate {
+  eap
+ }
+}
+server teap-inner {
+ authorize {
+  eap
+ }
+ authenticate {
+  eap
+ }
+}
+server check-peer {
+ authorize {
+  if (&TLS-Client-Cert-Common-Name == "supplicant-a") {
+   update control {
+    &Auth-Type := Accept
+   }
+  }
+  else {
+   update control {
+    &Auth-Type := Reject
+   }
+  }
+ }
+}
+CONFIG
+cat > "$work/peer.conf" <<CONFIG
+ap_scan=0
+network={
+ key_mgmt=IEEE8021X
+ eap=TEAP
+ identity="anonymous@level0.test"
+ ca_cert="$media/ca.pem"
+ client_cert="$media/valid.pem"
+ private_key="$media/valid.key"
+ domain_match="radius.level0.test"
+ ca_cert2="$media/ca.pem"
+ client_cert2="$media/valid.pem"
+ private_key2="$media/valid.key"
+ domain_match2="radius.level0.test"
+ phase1="tls_disable_tlsv1_0=1 tls_disable_tlsv1_1=1 tls_disable_tlsv1_2=1 tls_disable_tlsv1_3=0"
+ phase2="auth=TLS tls_disable_tlsv1_0=1 tls_disable_tlsv1_1=1 tls_disable_tlsv1_2=1 tls_disable_tlsv1_3=0"
+ ocsp=2
+ ocsp2=2
+ eapol_flags=0
+}
+CONFIG
+"$prefix/sbin/radiusd" -C -l stdout -d "$PWD" > "$work/config-check.log" 2>&1
+if [[ ${RLAB_TEAP_CONFIG_CHECK_ONLY:-0} == 1 ]]; then exit 0; fi
+"$prefix/sbin/radiusd" -f -l stdout -d "$PWD" > "$work/server.log" 2>&1 &
+daemon=$!
+trap 'kill "$daemon" 2>/dev/null || true; wait "$daemon" 2>/dev/null || true' EXIT
+for attempt in {1..40}; do
+    kill -0 "$daemon"
+    if grep -q 'Ready to process requests' "$work/server.log"; then break; fi
+    sleep 0.1
+done
+grep -q 'Ready to process requests' "$work/server.log"
+# Persist only an allowlist of outcome lines. eapol_test debug can display protocol attributes.
+"$peer" -c "$work/peer.conf" -a 127.0.0.1 -p 18130 -s "$secret" -t 12 2>&1 |
+    awk '/^(SUCCESS|FAILURE|MPPE keys OK: [0-9]+  mismatch: [0-9]+)$/ ||
+         /CTRL-EVENT-EAP-(SUCCESS|FAILURE|METHOD|TLS-CERT-ERROR)/ ||
+         /TLSv1\.3|Compound MAC did not match|Authentication completed successfully/ {print}' |
+    tee "$work/peer-summary.log"
+grep -qx 'SUCCESS' "$work/peer-summary.log"
+grep -qx 'MPPE keys OK: 1  mismatch: 0' "$work/peer-summary.log"

@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Build an isolated TEAP profile from previously verified source archives.
+set -euo pipefail
+umask 077
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+role=${1:?peer or server required}
+archive=$(realpath "${2:?verified source archive required}")
+work=$(realpath -m "${3:?new build directory required}")
+ssl=${4:-}
+case "$role" in
+    peer)
+        tree=wpa_supplicant-2.12
+        digest=08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6
+        patch_name=wpa-2.12-teap13.patch
+        target=src/crypto
+        ;;
+    server)
+        tree=freeradius-server-3.2.11
+        digest=6cc6be535ca33ad13080b7d4114b75f810a946f11ae0788f54557a271066b114
+        patch_name=freeradius-3.2.11-teap13.patch
+        target=src/modules/rlm_eap/types/rlm_eap_teap
+        ;;
+    *) exit 2 ;;
+esac
+printf '%s  %s\n' "$digest" "$archive" | sha256sum --strict -c
+mkdir -m 700 "$work"
+tar -xzf "$archive" -C "$work"
+cd "$work/$tree"
+patch --batch --forward --fuzz=0 -p1 < "$repo/patches/phase3/$patch_name"
+if [[ $role == server ]]; then
+    for name in ocsp-staple protected-success; do
+        patch --batch --forward --fuzz=0 -p1 < "$repo/scripts/step07c/freeradius-3.2.11-$name.patch"
+    done
+fi
+cp "$repo/src/teap/tls13.h" "$target/rlab_teap13.h"
+sed 's/"tls13.h"/"rlab_teap13.h"/' "$repo/src/teap/tls13.c" > "$target/rlab_teap13.c"
+
+if [[ $role == peer ]]; then
+    cd wpa_supplicant
+    cat > .config <<'CONFIG'
+CONFIG_DRIVER_WIRED=y
+CONFIG_CTRL_IFACE=y
+CONFIG_TLS=openssl
+CONFIG_EAP_TLS=y
+CONFIG_EAP_TLSV1_3=y
+CONFIG_EAP_TEAP=y
+CONFIG_IEEE8021X_EAPOL=y
+CONFIG_EAPOL_TEST=y
+CONFIG
+    if [[ -n $ssl ]]; then
+        printf 'CFLAGS += -I%s/include\nLIBS += -L%s/lib -Wl,-rpath,%s/lib\n' "$ssl" "$ssl" "$ssl" >> .config
+    fi
+    sed -i 's/wpa_debug_show_keys = 1;/wpa_debug_show_keys = 0;/' eapol_test.c
+    make -j2 wpa_supplicant eapol_test wpa_cli
+    ./wpa_supplicant -v
+    ldd ./wpa_supplicant
+    sha256sum ./wpa_supplicant ./eapol_test ./wpa_cli
+else
+    ssl=$(realpath "${ssl:?dedicated OpenSSL prefix required for server}")
+    export CPPFLAGS="-I$ssl/include"
+    export LDFLAGS="-L$ssl/lib -Wl,-rpath,$ssl/lib -Wl,-rpath,$work/install/lib"
+    export PKG_CONFIG_PATH="$ssl/lib/pkgconfig"
+    export LD_LIBRARY_PATH="$ssl/lib:$work/install/lib"
+    ./configure --prefix="$work/install" --with-openssl-lib-dir="$ssl/lib" \
+        --with-openssl-include-dir="$ssl/include" --with-experimental-modules
+    make -j2
+    make install
+    "$work/install/sbin/radiusd" -v
+    ldd "$work/install/sbin/radiusd"
+    ldd "$work/install/lib/rlm_eap_teap.so"
+    sha256sum "$work/install/sbin/radiusd" "$work/install/lib/rlm_eap_teap.so"
+fi

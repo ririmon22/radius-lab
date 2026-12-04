@@ -1,0 +1,245 @@
+--- a/src/modules/rlm_eap/types/rlm_eap_teap/eap_teap.c
++++ b/src/modules/rlm_eap/types/rlm_eap_teap/eap_teap.c
+@@ -17,6 +17,7 @@
+ RCSID("$Id: 3464ad5959829dfc22dd917aff8640cd11b906f0 $")
+ 
+ #include "eap_teap.h"
++#include "rlab_teap13.h"
+ #include "eap_teap_crypto.h"
+ #include <freeradius-devel/sha1.h>
+ #include <openssl/ssl.h>
+@@ -62,7 +63,7 @@
+ /**
+  * RFC 7170 EAP-TEAP Authentication Phase 1: Key Derivations
+  */
+-static void eap_teap_init_keys(REQUEST *request, tls_session_t *tls_session)
++static int eap_teap_init_keys(REQUEST *request, tls_session_t *tls_session)
+ {
+ 	teap_tunnel_t *t = tls_session->opaque;
+ 
+@@ -76,10 +77,9 @@
+ 	rad_assert(t->received_version > -1);
+ 	rad_assert(t->imckc == 0);
+ 
+-	/* S-IMCK[0] = session_key_seed (RFC7170, Section 5.1) */
+-	eaptls_gen_keys_only(request, tls_session->ssl, "EXPORTER: teap session key seed", NULL, 0, t->imck_msk.simck, EAP_TEAP_SIMCK_LEN);
++	if (teap13_seed(tls_session->ssl, t->imck_msk.simck)) return -1;
+ 	memcpy(t->imck_emsk.simck, t->imck_msk.simck, EAP_TEAP_SIMCK_LEN);
+-	RDEBUGHEX("Phase 2: S-IMCK[0]", t->imck_msk.simck, EAP_TEAP_SIMCK_LEN);
++	return 0;
+ }
+ 
+ /**
+@@ -88,94 +88,18 @@
+ /**
+  * RFC 7170 - Intermediate Compound Key Derivations
+  */
+-static void eap_teap_derive_imck(REQUEST *request, tls_session_t *tls_session,
+-				 uint8_t *msk, size_t msklen,
+-				 uint8_t *emsk, size_t emsklen)
++static int eap_teap_derive_imck(UNUSED REQUEST *request, tls_session_t *tls_session,
++			       uint8_t *msk, size_t msklen, uint8_t *emsk, size_t emsklen)
+ {
+ 	teap_tunnel_t *t = tls_session->opaque;
+-
++	if (msklen != TEAP_KEY || (emsklen && emsklen != TEAP_KEY)) return -1;
++	if (teap13_chain(tls_session->ssl, t->imck_msk.simck, msk,
++			 msklen, t->imck_msk.simck, t->imck_msk.cmk)) return -1;
++	if (emsklen && teap13_chain(tls_session->ssl, t->imck_emsk.simck, emsk,
++				    emsklen, t->imck_emsk.simck, t->imck_emsk.cmk)) return -1;
+ 	t->imck_emsk_available = emsklen > 0;
+ 	t->imckc++;
+-	RDEBUG2("Phase 2: Calculating ICMK for round (j = %d)", t->imckc);
+-
+-	uint8_t imsk_msk[EAP_TEAP_IMSK_LEN] = {0};
+-	uint8_t imsk_emsk[EAP_TEAP_IMSK_LEN + 32];	// +32 for EMSK overflow
+-	struct teap_imck_t imck_msk, imck_emsk;
+-
+-	uint8_t imck_label[27] = "Inner Methods Compound Keys";	// width trims trailing \0
+-	struct iovec imck_seed[2] = {
+-		{ (void *)imck_label, sizeof(imck_label) },
+-		{ NULL, EAP_TEAP_IMSK_LEN }
+-	};
+-
+-	if (msklen) {
+-		memcpy(imsk_msk, msk, MIN(msklen, EAP_TEAP_IMSK_LEN));
+-		RDEBUGHEX("Phase 2: IMSK from MSK", imsk_msk, EAP_TEAP_IMSK_LEN);
+-	} else {
+-		RDEBUGHEX("Phase 2: IMSK Zero", imsk_msk, EAP_TEAP_IMSK_LEN);
+-	}
+-	imck_seed[1].iov_base = imsk_msk;
+-	TLS_PRF(tls_session->ssl,
+-		t->imck_msk.simck, EAP_TEAP_SIMCK_LEN,
+-		imck_seed, ARRAY_SIZE(imck_seed),
+-		(uint8_t *)&imck_msk, sizeof(imck_msk));
+-
+-	/* IMCK[j] 60 octets => S-IMCK[j] first 40 octets, CMK[j] last 20 octets */
+-	RDEBUGHEX("Phase 2: MSK S-IMCK[j]", imck_msk.simck, EAP_TEAP_SIMCK_LEN);
+-	RDEBUGHEX("Phase 2: MSK CMK[j]", imck_msk.cmk, EAP_TEAP_CMK_LEN);
+-
+-	if (emsklen) {
+-		uint8_t emsk_label[20] = "TEAPbindkey@ietf.org";
+-		uint8_t null[1] = {0};
+-		uint8_t length[2] = {0,64};	/* length of 64 bytes in two bytes in network order */
+-		struct iovec emsk_seed[] = {
+-			{ (void *)emsk_label, sizeof(emsk_label) },
+-			{ (void *)null, sizeof(null) },
+-			{ (void *)length, sizeof(length) }
+-		};
+-
+-		/*
+-		 *	IMSK[j] = First 32 octets of TLS-PRF(
+-		 *			EMSK[j],
+-		 *			"TEAPbindkey@ietf.org",
+-		 *			0x00 | 0x00 | 0x40)
+-		 */
+-		TLS_PRF(tls_session->ssl,
+-			emsk, emsklen,
+-			emsk_seed, ARRAY_SIZE(emsk_seed),
+-			imsk_emsk, sizeof(imsk_emsk));
+-
+-		RDEBUGHEX("Phase 2: IMSK from EMSK", imsk_emsk, EAP_TEAP_IMSK_LEN);
+-
+-		/*
+-		 *	IMCK[j] = the first 60 octets of TLS-PRF(S-IMCK[j-1],
+-		 *			"Inner Methods Compound Keys",
+-		 *			IMSK[j])
+-		 */
+-		imck_seed[1].iov_base = imsk_emsk;
+-		TLS_PRF(tls_session->ssl,
+-			t->imck_emsk.simck, EAP_TEAP_SIMCK_LEN,
+-			imck_seed, ARRAY_SIZE(imck_seed),
+-			(uint8_t *)&imck_emsk, sizeof(imck_emsk));
+-
+-		/* IMCK[j] 60 octets => S-IMCK[j] first 40 octets, CMK[j] last 20 octets */
+-		RDEBUGHEX("Phase 2: EMSK S-IMCK[j]", imck_emsk.simck, EAP_TEAP_SIMCK_LEN);
+-		RDEBUGHEX("Phase 2: EMSK CMK[j]", imck_emsk.cmk, EAP_TEAP_CMK_LEN);
+-
+-		memcpy(&t->imck_emsk, &imck_emsk, sizeof(imck_emsk));
+-	}
+-
+-	/*
+-	 *	RFC 9930 section 6.2.2 is silent on the situation when there's no MSK and no EMSK.
+-	 *	wpa_supplicant uses the new CMK[j] for the Compound MAC, but keeps S-IMCK[j-1] as the key for
+-	 *	the session keys.  We do the same for compatability.
+-	 */
+-	if (!msklen && !emsklen) {
+-		memcpy(imck_msk.simck, t->imck_msk.simck, sizeof(imck_msk.simck));
+-		memcpy(imck_emsk.simck, t->imck_emsk.simck, sizeof(imck_emsk.simck));
+-	}
+-
+-	memcpy(&t->imck_msk, &imck_msk, sizeof(imck_msk));
++	return 0;
+ }
+ 
+ static void eap_teap_tlv_append(REQUEST *request, tls_session_t *tls_session, int tlv, bool mandatory, int length, const void *data)
+@@ -1104,7 +1028,7 @@
+ 		 *	counts as round j, so derive IMCK[j] for every successful round.
+ 		 */
+ 		if ((msk1 && msk2) || emsklen || t->sent_basic_password) {
+-			eap_teap_derive_imck(request, tls_session, msk, msklen, emsk, emsklen);
++			if (eap_teap_derive_imck(request, tls_session, msk, msklen, emsk, emsklen)) return PW_CODE_ACCESS_REJECT;
+ 		}
+ 
+ 		if (t->authenticated) {
+@@ -1829,29 +1753,9 @@
+ 		imck = &imck_zeros;
+ 	}
+ 
+-	/* IMCK[j] 60 octets => S-IMCK[j] first 40 octets, CMK[j] last 20 octets */
+-	RDEBUGHEX("Phase 2: S-IMCK[j]", imck->simck, sizeof(imck->simck));
+-
+-	uint8_t mk_msk_label[31] = "Session Key Generating Function";
+-
+-	struct iovec mk_msk_seed[1] = {
+-		{ (void *)mk_msk_label, sizeof(mk_msk_label) }
+-	};
+-	TLS_PRF(tls_session->ssl,
+-		imck->simck, sizeof(imck->simck),
+-		mk_msk_seed, ARRAY_SIZE(mk_msk_seed),
+-		(uint8_t *)&t->msk, sizeof(t->msk));
+-	RDEBUGHEX("Phase 2: Derived key (MSK)", t->msk, sizeof(t->msk));
+-
+-	uint8_t mk_emsk_label[40] = "Extended Session Key Generating Function";
+-	struct iovec mk_emsk_seed[1] = {
+-		{ (void *)mk_emsk_label, sizeof(mk_emsk_label) }
+-	};
+-	TLS_PRF(tls_session->ssl,
+-		imck->simck, sizeof(imck->simck),
+-		mk_emsk_seed, ARRAY_SIZE(mk_emsk_seed),
+-		(uint8_t *)&t->emsk, sizeof(t->emsk));
+-	RDEBUGHEX("Phase 2: Derived key (EMSK)", t->emsk, sizeof(t->emsk));
++	if (!t->authenticated || !t->imckc || imck == &imck_zeros ||
++	    teap13_keys(tls_session->ssl, imck->simck, t->msk, t->emsk))
++		return PW_CODE_ACCESS_REJECT;
+ 
+ 	return PW_CODE_ACCESS_ACCEPT;
+ }
+@@ -2114,7 +2018,7 @@
+ 			}
+ 		}
+ 
+-		eap_teap_init_keys(request, tls_session);
++		if (eap_teap_init_keys(request, tls_session)) return PW_CODE_ACCESS_REJECT;
+ 
+ 		/* RFC7170, Appendix C.6 */
+ 		vp = fr_pair_find_by_num(request->state, PW_EAP_TEAP_TLV_IDENTITY_TYPE, VENDORPEC_FREERADIUS, TAG_ANY);
+@@ -2168,7 +2072,8 @@
+ 			t->result_final = true;
+ 			eap_teap_append_result(request, tls_session, code);
+ 		}
+-		/* FALL-THROUGH */
++		code = PW_CODE_ACCESS_CHALLENGE;
++		break;
+ 
+ 	case COMPLETE:
+ 		/*
+@@ -2177,7 +2082,7 @@
+ 		eap_add_reply(request, "MS-MPPE-Recv-Key", t->msk, EAPTLS_MPPE_KEY_LEN);
+ 		eap_add_reply(request, "MS-MPPE-Send-Key", &t->msk[EAPTLS_MPPE_KEY_LEN], EAPTLS_MPPE_KEY_LEN);
+ 		eap_add_reply(request, "EAP-MSK", t->msk, sizeof(t->msk));
+-		eap_add_reply(request, "EAP-EMSK", t->emsk, sizeof(t->emsk));
++		/* EMSK stays in the TEAP server. */
+ 
+ 		break;
+ 
+--- a/src/modules/rlm_eap/types/rlm_eap_teap/rlm_eap_teap.c
++++ b/src/modules/rlm_eap/types/rlm_eap_teap/rlm_eap_teap.c
+@@ -327,7 +327,8 @@
+ 	/*
+ 	 *	Disallow TLS 1.3 for now.
+ 	 */
+-	ssn = eaptls_session(handler, inst->tls_conf, client_cert, false);
++	if (!client_cert) return 0;
++	ssn = eaptls_session(handler, inst->tls_conf, client_cert, true);
+ 	if (!ssn) {
+ 		return 0;
+ 	}
+@@ -477,7 +478,7 @@
+ 	 *	an EAP-TLS-Success packet here.
+ 	 */
+ 	case FR_TLS_SUCCESS:
+-		if (t && t->authenticated) {
++		if (t && t->stage == COMPLETE) {
+ 			if (t->accept_vps) {
+ 				RDEBUG2("Using saved attributes from the original Access-Accept");
+ 				rdebug_pair_list(L_DBG_LVL_2, request, t->accept_vps, NULL);
+@@ -489,6 +490,7 @@
+ 			}
+ 
+ 		do_keys:
++			if (!t || t->stage != COMPLETE) goto fail;
+ 			/*
+ 			 *	Success: Automatically return MPPE keys.
+ 			 */
+--- a/src/modules/rlm_eap/types/rlm_eap_teap/all.mk.in
++++ b/src/modules/rlm_eap/types/rlm_eap_teap/all.mk.in
+@@ -6,7 +6,7 @@
+ endif
+ endif
+ 
+-SOURCES		:= $(TARGETNAME).c eap_teap.c eap_teap_crypto.c
++SOURCES		:= $(TARGETNAME).c eap_teap.c eap_teap_crypto.c rlab_teap13.c
+ 
+ SRC_INCDIRS	:= ../../ ../../libeap/
+ TGT_PREREQS	:= libfreeradius-eap.a
