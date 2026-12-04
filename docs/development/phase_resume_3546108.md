@@ -28,3 +28,10 @@ GitHubの `main` を `2dcd4c0` から `3546108` へfast-forwardした。同期�
 ## 次の再開地点
 
 Phase 0更新版を専用Switchでビルドし、無関係なリンク通知中の通信継続、対象carrier断後の閉鎖を実測する。実stream切断の専用監視とNetlink遅着時の独立閉鎖は別件。Phase 1は署名とSHA-256を照合したlibnl開発依存を既存のオフライン搬入手順で揃え、別出力のSupplicantをビルドする。通常のEAP-TLSを正対照とし、MKAのフレームだけを端末間で中継できる構成か確認してからPeer/Key Server/SAを実測する。製品の同一ポートでの802.1XとMKA・MACsecの共存はPhase 6の未確認事項として維持する。
+
+## Phase 1 続きの実測
+
+- 署名済みAlmaLinux BaseOSのrepomd、primary SHA-256、RPM署名とダイジェストを確認した。初回は実行版libnl3の再導入をRPMが拒否し、事前検査で停止。A/Bの既存実行版を維持し、同版の開発RPMだけを導入した。ISO切替直後の旧媒体読取りエラー後、新媒体の照合と両ゲストのビルドは成功した。[版・ハッシュ・実リンク](../requirements_extraction/19_oss_and_build_dependencies.md)
+- SV-04の部分試験。専用Bゲストの新規ネットワーク名前空間内にveth対を置き、別々のwpa_supplicantプロセスを `macsec_linux` ドライバで起動した。共通のCAK/CKNは専用OpenSSLで試行時に生成。LinuxのMACsec状態から有効なTX SA 2件・RX SA 2件を集計し、終了0。試験後に専用プロセスと名前空間を停止・回収した。鍵値は証跡に含まない。[試験スクリプト](../../scripts/phase1/check_mka.sh)
+- 証跡はローカル `run-07c-01/phase1-build-{a,b}-02.json` と `phase1-mka-b-01.json`。2 VM間・Switch経由のMKPDU転送、同一ポートでのEAP-TLS共存、Key Serverと両端の役割相関、鍵不一致、切断と再同期は未検証。今回のSA観測はリンク層の機密性やアプリ受信を証明しない。
+- 次は専用4VMでEAP用とMKA用のEAPOLの転送境界を確認し、通常のEAP-TLSを正対照にMKAピアを別々のA/Bゲストで動かす。Phase 0の最新Switchについては4VM回帰が残る。

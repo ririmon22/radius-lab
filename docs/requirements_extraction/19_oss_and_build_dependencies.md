@@ -46,3 +46,14 @@
 ## Phase 1再開時の依存確認
 
 既存A/BのLinux 4.18.0-553.187.1.el8_10.x86_64で `CONFIG_MACSEC=m` とモジュール実体を確認した。現行wpa_supplicantは有線・EAP-TLS構成。MACsec用のlibnl開発メタデータをゲストの標準pkg-config検索範囲から取得できなかった。wpa_supplicant 2.12の固定ソースでは `CONFIG_DRIVER_MACSEC_LINUX` がlibnlとroute用リンクを要求する。追加するビルド候補はlibnl-3、libnl-genl-3、libnl-route-3と対応ヘッダー。[専用ゲスト用ビルド手順](../../scripts/phase1/build_supplicant.sh)に `CONFIG_MACSEC` と `CONFIG_DRIVER_MACSEC_LINUX` を追加した構成を記録した。libnlの採用版、署名、ハッシュ、リンク先は未確定。両端のビルドとMKA動作は未実施。
+
+### Phase 1の実測更新
+
+AlmaLinux 8 BaseOS署名済みメタデータで次のx86_64版を固定。RPMの署名とSHA-256を照合し、読取り専用ISOで搬入した。実行版は両ゲストに導入済みだったため、開発版だけを追加した。
+
+| 配布物 | 版 | SHA-256 |
+|---|---|---|
+| libnl3 | 3.7.0-1.el8 | `a3b2aaeff620b83ca059cdb0c534b18182b8ecac80755799295191c8e7aa90f4` |
+| libnl3-devel | 3.7.0-1.el8 | `0b694ca44d1f5fe7c2dceb45d9f43126122e73234d2c74eb15674f5a54349a3d` |
+
+A/B共にwpa_supplicant 2.12のMKA対応版を別ディレクトリでビルドした。両バイナリのSHA-256は `785565d83df4c247fec83e8b16de820dbd96519efa77343fdd9d76b6a1a8696c`。実リンク先は `/lib64/libnl-{,genl-,route-}3.so.200` と専用OpenSSL prefix内の `libssl.so.3`、`libcrypto.so.3`。
