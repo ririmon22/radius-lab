@@ -15,7 +15,8 @@ void dp_close(Datapath *dp);
 
 typedef struct { struct mnl_socket *events; int fd; } Links;
 int links_open(Links *links);
-int links_changed(Links *links);
+int links_classify(const void *data, int length, const Port ports[2], unsigned bridge);
+int links_changed(Links *links, const Port ports[2], unsigned bridge);
 int link_verified(unsigned port, unsigned bridge);
 void links_close(Links *links);
 #endif

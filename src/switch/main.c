@@ -100,6 +100,9 @@ int main(int argc, char **argv)
         ports[0].ifindex == ports[1].ifindex || !memcmp(ports[0].mac, ports[1].mac, 6))
         return 2;
 
+    unsigned bridge = if_nametoindex(cfg[0].value);
+    if (!bridge || bridge == ports[0].ifindex || bridge == ports[1].ifindex) return 2;
+
     Control ctrl[2] = {0};
     struct stat attached[2] = {0};
     Session auth[2] = {0};
@@ -127,10 +130,14 @@ int main(int argc, char **argv)
         if (poll(fds, 4, POLL_MS) < 0) { if (stopping()) break; goto done; }
         bool fence = false;
         if (fds[1].revents) {
-            if (!(fds[1].revents & POLLIN) || links_changed(&links) < 0) goto done;
-            session_invalidate(&auth[0]);
-            session_invalidate(&auth[1]);
-            fence = true;
+            if (fds[1].revents != POLLIN) goto done;
+            int changed = links_changed(&links, ports, bridge);
+            if (changed < 0) goto done;
+            if (changed) {
+                session_invalidate(&auth[0]);
+                session_invalidate(&auth[1]);
+                fence = true;
+            }
         }
         if (fds[0].revents & (POLLIN|POLLHUP)) {
             int line = menu_next(&menu);
@@ -157,7 +164,7 @@ int main(int argc, char **argv)
             } else if (line) puts("command=rejected");
         }
 
-        unsigned bridge = if_nametoindex(cfg[0].value);
+        if (if_nametoindex(cfg[0].value) != bridge) goto done;
         for (unsigned i = 0; i < 2; ++i) {
             if (if_nametoindex(cfg[1+i].value) != ports[i].ifindex) goto done;
             struct stat present;

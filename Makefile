@@ -36,8 +36,12 @@ $(BUILD)/radius_controller: $(APP) src/radius/main.c src/radius/results.c $(wild
 $(BUILD)/unit: $(APP) src/switch/policy.c src/switch/observer.c src/switch/nas.c src/radius/results.c tests/step10/unit.c $(wildcard src/common/*.h src/switch/*.h src/radius/*.h) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c,$^) -pthread -o $@
 
-test: $(BUILD)/unit
+$(BUILD)/link_events: src/switch/links.c tests/step10/link_events.c src/switch/datapath.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(NET_CPP) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c,$^) $(NET_LIB) -o $@
+
+test: $(BUILD)/unit $(BUILD)/link_events
 	$(BUILD)/unit
+	$(BUILD)/link_events
 
 $(BUILD)/kernel_lease: $(APP) src/switch/datapath_nft.c src/switch/links.c tests/step10/kernel_lease.c $(wildcard src/common/*.h src/switch/*.h) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(NET_CPP) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c,$^) $(NET_LIB) -o $@

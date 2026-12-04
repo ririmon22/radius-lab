@@ -17,11 +17,36 @@ int links_open(Links *links)
     return 0;
 }
 
-int links_changed(Links *links)
+int links_classify(const void *data, int length, const Port ports[2], unsigned bridge)
 {
-    char data[8192];
-    /* Treat any link event, overrun or truncated datagram as a fence. */
-    return mnl_socket_recvfrom(links->events, data, sizeof(data)) > 0 ? 1 : -1;
+    if (length <= 0 || !bridge) return -1;
+    int changed = 0;
+    const struct nlmsghdr *h = data;
+    while (mnl_nlmsg_ok(h, length)) {
+        if ((h->nlmsg_type != RTM_NEWLINK && h->nlmsg_type != RTM_DELLINK) ||
+            mnl_nlmsg_get_payload_len(h) < sizeof(struct ifinfomsg)) return -1;
+        const struct ifinfomsg *info = mnl_nlmsg_get_payload(h);
+        if (info->ifi_index <= 0) return -1;
+        unsigned index = (unsigned)info->ifi_index;
+        if (index == bridge || index == ports[0].ifindex || index == ports[1].ifindex)
+            changed = 1;
+        h = mnl_nlmsg_next(h, &length);
+    }
+    return length == 0 ? changed : -1;
+}
+
+int links_changed(Links *links, const Port ports[2], unsigned bridge)
+{
+    char data[8192] __attribute__((aligned(__alignof__(struct nlmsghdr))));
+    struct sockaddr_nl sender = {0};
+    struct iovec buffer = {.iov_base = data, .iov_len = sizeof(data)};
+    struct msghdr msg = {.msg_name = &sender, .msg_namelen = sizeof(sender),
+                         .msg_iov = &buffer, .msg_iovlen = 1};
+    ssize_t length = recvmsg(links->fd, &msg, MSG_DONTWAIT);
+    if (length <= 0 || (msg.msg_flags & MSG_TRUNC) ||
+        msg.msg_namelen != sizeof(sender) || sender.nl_family != AF_NETLINK ||
+        sender.nl_pid != 0) return -1;
+    return links_classify(data, (int)length, ports, bridge);
 }
 
 int link_verified(unsigned port, unsigned bridge)
