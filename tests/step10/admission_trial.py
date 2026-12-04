@@ -15,6 +15,9 @@ from run_switch_trial import Trial, ROLES, MEDIA, HOME, STAGE, payload, run_path
 
 
 class AdmissionTrial(Trial):
+    switch_binary = HOME + "/step10-adm-final/switch_controller"
+    switch_args = ""
+
     def __init__(self, run, label, record, mode):
         super().__init__(run, label, record)
         self.base = f"{HOME}/step10-{label}"
@@ -47,7 +50,7 @@ class AdmissionTrial(Trial):
         self.launch("switch", "switch", "bash -c " + shlex.quote(
             f"exec 0<>{base}/menu; export RLAB_TRIAL_ID={self.label}; "
             f"exec env LD_LIBRARY_PATH={STAGE}/usr/lib/x86_64-linux-gnu "
-            f"stdbuf -oL {HOME}/step10-adm-final/switch_controller {base}/switch.conf"))
+            f"stdbuf -oL {self.switch_binary} {base}/switch.conf {self.switch_args}"))
         self.status(False)
         # Initial closed table was read back before the ports enter the bridge.
         self.cmd("switch", "sudo ip link set lan-a master br-rlab10 && sudo ip link set lan-b master br-rlab10")
