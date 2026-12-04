@@ -1,0 +1,112 @@
+#include "tls13.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static SSL_CTX *context(int server)
+{
+    SSL_CTX *ctx = SSL_CTX_new(server ? TLS_server_method() : TLS_client_method());
+    assert(ctx);
+    assert(SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION));
+    assert(SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION));
+    assert(SSL_CTX_set_ciphersuites(ctx, "TLS_AES_128_GCM_SHA256"));
+    assert(SSL_CTX_set_num_tickets(ctx, 0));
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | (server ? SSL_VERIFY_FAIL_IF_NO_PEER_CERT : 0), NULL);
+    return ctx;
+}
+
+static void handshake(SSL *client, SSL *server)
+{
+    BIO *a, *b;
+    assert(BIO_new_bio_pair(&a, 0, &b, 0));
+    SSL_set_bio(client, a, a);
+    SSL_set_bio(server, b, b);
+    SSL_set_connect_state(client);
+    SSL_set_accept_state(server);
+    SSL *ends[] = {client, server};
+    for (unsigned i = 0; i < 32; ++i) {
+        for (unsigned j = 0; j < 2; ++j) {
+            if (SSL_is_init_finished(ends[j])) continue;
+            int rc = SSL_do_handshake(ends[j]);
+            if (rc != 1) {
+                int error = SSL_get_error(ends[j], rc);
+                assert(error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE);
+            }
+        }
+        if (SSL_is_init_finished(client) && SSL_is_init_finished(server)) return;
+    }
+    assert(!"TLS handshake did not complete");
+}
+
+static void reference_export(SSL *tls, const char *label, const uint8_t *context,
+                             size_t len, uint8_t *out, size_t size)
+{
+    assert(SSL_export_keying_material(tls, out, size, label, strlen(label), context, len, 1));
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 4);
+    SSL_CTX *client_ctx = context(0), *server_ctx = context(1);
+    SSL_CTX *contexts[] = {client_ctx, server_ctx};
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(SSL_CTX_load_verify_locations(contexts[i], argv[3], NULL));
+        assert(SSL_CTX_use_certificate_chain_file(contexts[i], argv[1]));
+        assert(SSL_CTX_use_PrivateKey_file(contexts[i], argv[2], SSL_FILETYPE_PEM));
+    }
+    SSL *client = SSL_new(client_ctx), *server = SSL_new(server_ctx);
+    assert(client && server);
+    uint8_t seed[2][TEAP_SEED], id[2][TEAP_ID], cmk[2][TEAP_CMK], inner[TEAP_KEY] = {0};
+    uint8_t msk[2][TEAP_KEY], emsk[2][TEAP_KEY], binding[TEAP_BINDING] = {0}, mac[TEAP_CMK];
+    const uint8_t type = 0x37, outer_a[] = {1, 2}, outer_b[] = {3}, different_b[] = {4};
+    assert(teap13_seed(client, seed[0]) == -1);
+    handshake(client, server);
+
+    SSL *ends[] = {client, server};
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(!teap13_seed(ends[i], seed[i]));
+        assert(!teap13_id(ends[i], id[i]));
+        assert(!teap13_chain(ends[i], seed[i], inner, sizeof(inner), seed[i], cmk[i]));
+        assert(!teap13_keys(ends[i], seed[i], msk[i], emsk[i]));
+    }
+    assert(!memcmp(id[0], id[1], TEAP_ID) && id[0][0] == type);
+    assert(!memcmp(seed[0], seed[1], TEAP_SEED));
+    assert(!memcmp(cmk[0], cmk[1], TEAP_CMK));
+    assert(!memcmp(msk[0], msk[1], TEAP_KEY));
+    assert(!memcmp(emsk[0], emsk[1], TEAP_KEY));
+    assert(memcmp(msk[0], emsk[0], TEAP_KEY));
+    uint8_t expected_context[TEAP_SEED + 32], expected[TEAP_SEED + TEAP_CMK];
+    reference_export(client, "EXPORTER: teap session key seed", &type, 1,
+                     expected_context, TEAP_SEED);
+    reference_export(client, "TEAPbindkey@ietf.org", inner, sizeof(inner),
+                     expected_context + TEAP_SEED, 32);
+    reference_export(client, "EXPORTER: Inner Methods Compound Keys", expected_context,
+                     sizeof(expected_context), expected, sizeof(expected));
+    assert(!memcmp(seed[0], expected, TEAP_SEED));
+    assert(!memcmp(cmk[0], expected + TEAP_SEED, TEAP_CMK));
+    uint8_t expected_key[TEAP_KEY];
+    reference_export(client, "EXPORTER: Session Key Generating Function", seed[0],
+                     TEAP_SEED, expected_key, sizeof(expected_key));
+    assert(!memcmp(msk[0], expected_key, TEAP_KEY));
+    reference_export(client, "EXPORTER: Extended Session Key Generating Function", seed[0],
+                     TEAP_SEED, expected_key, sizeof(expected_key));
+    assert(!memcmp(emsk[0], expected_key, TEAP_KEY));
+    reference_export(client, "EXPORTER_EAP_TLS_Method-Id", &type, 1, expected_key, sizeof(expected_key));
+    assert(!memcmp(id[0] + 1, expected_key, TEAP_KEY));
+    assert(!teap13_mac(client, cmk[0], binding, outer_a, sizeof(outer_a), outer_b, sizeof(outer_b), mac));
+    assert(!teap13_verify(server, cmk[1], binding, outer_a, sizeof(outer_a), outer_b, sizeof(outer_b), mac));
+    assert(teap13_verify(server, cmk[1], binding, outer_a, sizeof(outer_a), different_b, sizeof(different_b), mac) == -1);
+    mac[0] ^= 1;
+    assert(teap13_verify(server, cmk[1], binding, outer_a, sizeof(outer_a), outer_b, sizeof(outer_b), mac) == -1);
+
+    // Independent HMAC-SHA256 vector over the zeroed binding and ordered outer TLVs.
+    for (unsigned i = 0; i < TEAP_CMK; ++i) cmk[0][i] = i;
+    for (unsigned i = 0; i < TEAP_BINDING; ++i) binding[i] = i;
+    assert(!teap13_mac(client, cmk[0], binding, outer_a, sizeof(outer_a), outer_b, sizeof(outer_b), mac));
+    for (unsigned i = 0; i < TEAP_CMK; ++i) printf("%02x", mac[i]);
+    putchar('\n');
+    SSL_free(client);
+    SSL_free(server);
+    SSL_CTX_free(client_ctx);
+    SSL_CTX_free(server_ctx);
+}
