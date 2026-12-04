@@ -112,6 +112,7 @@ int main(int argc, char **argv)
     Admission admission[2] = {0};
     Datapath dp = {0};
     Links links = {.fd = -1};
+    BridgeMask mask = {.fd = -1};
     Menu menu = {0};
     bool inhibit = false;
     uint64_t actual = 0;
@@ -121,6 +122,11 @@ int main(int argc, char **argv)
     DatapathStats stats;
     if (dp_open(&dp, ports, protected_mode) || apply(&dp, 0, &actual) ||
         dp_stats(&dp, ports, &stats) || links_open(&links)) goto done;
+    if (protected_mode && (bridge_mask_open(&mask, cfg[0].value) ||
+                           if_nametoindex(cfg[0].value) != bridge)) {
+        fputs("protected bridge mask initialization failed\n", stderr);
+        goto done;
+    }
     puts("commands: status close resync quit");
     while (!stopping()) {
         struct pollfd fds[] = {
@@ -165,7 +171,8 @@ int main(int argc, char **argv)
             } else if (line) puts("command=rejected");
         }
 
-        if (if_nametoindex(cfg[0].value) != bridge) goto done;
+        if (if_nametoindex(cfg[0].value) != bridge ||
+            (protected_mode && bridge_mask_check(&mask))) goto done;
         for (unsigned i = 0; i < 2; ++i) {
             if (if_nametoindex(cfg[1+i].value) != ports[i].ifindex) goto done;
             struct stat present;
@@ -218,6 +225,10 @@ int main(int argc, char **argv)
     rc = 0;
 done:
     if (dp.socket && apply(&dp, 0, &actual)) rc = 1;
+    if (bridge_mask_close(&mask)) {
+        fputs("protected bridge mask restoration unverified\n", stderr);
+        rc = 1;
+    }
     dp_close(&dp);
     links_close(&links);
     observer_close(&workers[0]);

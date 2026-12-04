@@ -19,4 +19,9 @@ int links_classify(const void *data, int length, const Port ports[2], unsigned b
 int links_changed(Links *links, const Port ports[2], unsigned bridge);
 int link_verified(unsigned port, unsigned bridge);
 void links_close(Links *links);
+
+typedef struct { int fd; unsigned original, expected; bool restore; } BridgeMask;
+int bridge_mask_open(BridgeMask *mask, const char *name);
+int bridge_mask_check(const BridgeMask *mask);
+int bridge_mask_close(BridgeMask *mask);
 #endif

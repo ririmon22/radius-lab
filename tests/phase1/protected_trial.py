@@ -15,29 +15,22 @@ from product_trial import payload
 
 
 class ProtectedTrial(IntegrationTrial):
-    switch_binary = "/home/lab/phase1-switch-sec-01/switch_controller"
+    switch_binary = "/home/lab/phase2-switch-init-01/switch_controller"
     switch_args = "--protected"
     rekey_tree = "/home/lab/phase2-rekey-build-01b/wpa_supplicant"
     ordinary_mka = "/home/lab/phase1-build-01/wpa_supplicant-2.12/wpa_supplicant/wpa_supplicant"
 
-    def configure_eapol(self):
-        rules = """create table bridge rlabmka
-add chain bridge rlabmka ingress { type filter hook prerouting priority -300; policy accept; }
-add rule bridge rlabmka ingress iifname { "lan-a", "lan-b" } ether type 0x888e @ll,120,8 != 5 counter meta broute set 1
-"""
-        path = self.base + "/broute.nft"
-        self.cmd("switch", f"umask 077; printf %s {shlex.quote(rules)} > {path}")
-        self.nft(f"-c -f {path}")
-        self.nft(f"-f {path}")
-        self.broute = True
-        self.cmd("switch", "sudo ip link set br-rlab10 type bridge group_fwd_mask 8")
-
     def cleanup(self):
         try:
-            super().cleanup()
+            if "group_mask" in self.record:
+                self.cmd("switch", f"timeout 2 sh -c 'echo quit > {self.base}/menu'")
+                self.record["mask_restored"] = self.cmd(
+                    "switch", "for i in {1..30}; do "
+                    'test "$(cat /sys/class/net/br-rlab10/bridge/group_fwd_mask)" = 0x0 && break; '
+                    "sleep .1; done; "
+                    'test "$(cat /sys/class/net/br-rlab10/bridge/group_fwd_mask)" = 0x0')
         finally:
-            if getattr(self, "broute", False):
-                self.nft("delete table bridge rlabmka")
+            super().cleanup()
 
     def protected_udp(self, side, local, peer):
         interface = self.record[f"if_{side}"]
@@ -74,8 +67,7 @@ add rule bridge rlabmka ingress iifname { "lan-a", "lan-b" } ether type 0x888e @
                 side, f"grep --color=never '^{{' {self.base}/stream.console")
 
     def exercise(self):
-        self.configure_eapol()
-        self.record["group_mask"] = self.cmd("switch", "cat /sys/class/net/br-rlab10/bridge/group_fwd_mask")
+        self.record["group_mask"] = self.cmd("switch", 'test "$(cat /sys/class/net/br-rlab10/bridge/group_fwd_mask)" = 0x8')
         time.sleep(15)
         self.exchange("initial", False)
         for side in ("a", "b"):
@@ -130,7 +122,7 @@ add rule bridge rlabmka ingress iifname { "lan-a", "lan-b" } ether type 0x888e @
         if self.mode == "rekey":
             self.rekey()
         self.record["secure_nft"] = self.nft("-j list table bridge rlab10")
-        self.record["eapol_demux"] = self.nft("-j list table bridge rlabmka")
+        self.record["eapol_demux"] = self.nft("-j list chain bridge rlab10 eapol_ingress")
         self.exchange("nofallback", False, self.status(True))
 
 

@@ -96,8 +96,9 @@ static int chain(Transaction *tx, const char *name, unsigned hook)
         nftnl_chain_set_str(c, NFTNL_CHAIN_NAME, name) ||
         nftnl_chain_set_str(c, NFTNL_CHAIN_TYPE, "filter")) goto done;
     nftnl_chain_set_u32(c, NFTNL_CHAIN_HOOKNUM, hook);
-    nftnl_chain_set_s32(c, NFTNL_CHAIN_PRIO, -200);
-    nftnl_chain_set_u32(c, NFTNL_CHAIN_POLICY, NF_DROP);
+    bool ingress = hook == NF_BR_PRE_ROUTING;
+    nftnl_chain_set_s32(c, NFTNL_CHAIN_PRIO, ingress ? -300 : -200);
+    nftnl_chain_set_u32(c, NFTNL_CHAIN_POLICY, ingress ? NF_ACCEPT : NF_DROP);
     nftnl_chain_nlmsg_build_payload(message(tx, NFT_MSG_NEWCHAIN, NLM_F_CREATE | NLM_F_EXCL), c);
     result = 0;
 done:
@@ -112,12 +113,12 @@ static struct nftnl_expr *expression(struct nftnl_rule *r, const char *name)
     return e;
 }
 
-static int compare(struct nftnl_rule *r, const void *value, unsigned length)
+static int compare(struct nftnl_rule *r, const void *value, unsigned length, unsigned op)
 {
     struct nftnl_expr *e = expression(r, "cmp");
     if (!e) return -1;
     nftnl_expr_set_u32(e, NFTNL_EXPR_CMP_SREG, NFT_REG_1);
-    nftnl_expr_set_u32(e, NFTNL_EXPR_CMP_OP, NFT_CMP_EQ);
+    nftnl_expr_set_u32(e, NFTNL_EXPR_CMP_OP, op);
     return nftnl_expr_set(e, NFTNL_EXPR_CMP_DATA, value, length);
 }
 
@@ -127,10 +128,10 @@ static int meta(struct nftnl_rule *r, uint32_t kind, uint32_t value)
     if (!e) return -1;
     nftnl_expr_set_u32(e, NFTNL_EXPR_META_KEY, kind);
     nftnl_expr_set_u32(e, NFTNL_EXPR_META_DREG, NFT_REG_1);
-    return compare(r, &value, sizeof(value));
+    return compare(r, &value, sizeof(value), NFT_CMP_EQ);
 }
 
-static int payload(struct nftnl_rule *r, unsigned offset, const void *value, unsigned length)
+static int payload_compare(struct nftnl_rule *r, unsigned offset, const void *value, unsigned length, unsigned op)
 {
     struct nftnl_expr *e = expression(r, "payload");
     if (!e) return -1;
@@ -138,7 +139,41 @@ static int payload(struct nftnl_rule *r, unsigned offset, const void *value, uns
     nftnl_expr_set_u32(e, NFTNL_EXPR_PAYLOAD_DREG, NFT_REG_1);
     nftnl_expr_set_u32(e, NFTNL_EXPR_PAYLOAD_OFFSET, offset);
     nftnl_expr_set_u32(e, NFTNL_EXPR_PAYLOAD_LEN, length);
-    return compare(r, value, length);
+    return compare(r, value, length, op);
+}
+
+static int payload(struct nftnl_rule *r, unsigned offset, const void *value, unsigned length)
+{
+    return payload_compare(r, offset, value, length, NFT_CMP_EQ);
+}
+
+/* broute returns authentication EAPOL to its original access port. */
+static int eapol_ingress(Transaction *tx, const Port *port)
+{
+    struct nftnl_rule *r = nftnl_rule_alloc();
+    if (!r) return -1;
+    int result = -1;
+    const uint16_t eapol = htons(ETH_P_PAE);
+    const uint8_t mka = 5, enabled = 1;
+    if (nftnl_rule_set_str(r, NFTNL_RULE_TABLE, TABLE) ||
+        nftnl_rule_set_str(r, NFTNL_RULE_CHAIN, "eapol_ingress") ||
+        meta(r, NFT_META_IIF, port->ifindex) ||
+        payload(r, 2 * ETH_ALEN, &eapol, sizeof(eapol)) ||
+        payload_compare(r, ETH_HLEN + 1, &mka, sizeof(mka), NFT_CMP_NEQ) ||
+        !expression(r, "counter")) goto done;
+    struct nftnl_expr *e = expression(r, "immediate");
+    if (!e) goto done;
+    nftnl_expr_set_u32(e, NFTNL_EXPR_IMM_DREG, NFT_REG_1);
+    if (nftnl_expr_set(e, NFTNL_EXPR_IMM_DATA, &enabled, sizeof(enabled))) goto done;
+    e = expression(r, "meta");
+    if (!e) goto done;
+    nftnl_expr_set_u32(e, NFTNL_EXPR_META_KEY, NFT_META_BRI_BROUTE);
+    nftnl_expr_set_u32(e, NFTNL_EXPR_META_SREG, NFT_REG_1);
+    nftnl_rule_nlmsg_build_payload(message(tx, NFT_MSG_NEWRULE, NLM_F_CREATE | NLM_F_APPEND), r);
+    result = 0;
+done:
+    nftnl_rule_free(r);
+    return result;
 }
 
 static int verdict(struct nftnl_rule *r, bool leased)
@@ -197,6 +232,10 @@ static int provision(Transaction *tx, const Port ports[2])
     if (!next(tx) || chain(tx, "input", NF_BR_LOCAL_IN) ||
         !next(tx) || chain(tx, "output", NF_BR_LOCAL_OUT) ||
         !next(tx) || chain(tx, "forward", NF_BR_FORWARD) || !next(tx)) return -1;
+    if (tx->dp->protected_mode &&
+        (chain(tx, "eapol_ingress", NF_BR_PRE_ROUTING) || !next(tx) ||
+         eapol_ingress(tx, &ports[0]) || !next(tx) ||
+         eapol_ingress(tx, &ports[1]) || !next(tx))) return -1;
     struct nftnl_set *s = make_set();
     if (!s) return -1;
     nftnl_set_set_u32(s, NFTNL_SET_ID, 1);
@@ -319,7 +358,8 @@ int dp_read(Datapath *dp, uint64_t *remaining)
 typedef struct {
     const Port *ports;
     DatapathStats *stats;
-    unsigned hooks, ingress[2], forward[2];
+    unsigned hooks, ingress[2], forward[2], eapol[2];
+    bool protected_mode;
 } Inventory;
 
 static int inventory_chain(const struct nlmsghdr *h, Inventory *inventory)
@@ -332,12 +372,14 @@ static int inventory_chain(const struct nlmsghdr *h, Inventory *inventory)
     if (!table || strcmp(table, TABLE)) { result = 0; goto done; }
     const char *name = nftnl_chain_get_str(chain, NFTNL_CHAIN_NAME);
     const char *type = nftnl_chain_get_str(chain, NFTNL_CHAIN_TYPE);
+    unsigned hook = nftnl_chain_get_u32(chain, NFTNL_CHAIN_HOOKNUM);
+    bool eapol = hook == NF_BR_PRE_ROUTING;
     if (!name || !type || strcmp(type, "filter") ||
         !nftnl_chain_is_set(chain, NFTNL_CHAIN_POLICY) ||
-        nftnl_chain_get_u32(chain, NFTNL_CHAIN_POLICY) != NF_DROP ||
-        nftnl_chain_get_s32(chain, NFTNL_CHAIN_PRIO) != -200) goto done;
-    unsigned hook = nftnl_chain_get_u32(chain, NFTNL_CHAIN_HOOKNUM);
-    if ((hook != NF_BR_LOCAL_IN || strcmp(name, "input")) &&
+        nftnl_chain_get_u32(chain, NFTNL_CHAIN_POLICY) != (eapol ? NF_ACCEPT : NF_DROP) ||
+        nftnl_chain_get_s32(chain, NFTNL_CHAIN_PRIO) != (eapol ? -300 : -200)) goto done;
+    if (!(inventory->protected_mode && eapol && !strcmp(name, "eapol_ingress")) &&
+        (hook != NF_BR_LOCAL_IN || strcmp(name, "input")) &&
         (hook != NF_BR_LOCAL_OUT || strcmp(name, "output")) &&
         (hook != NF_BR_FORWARD || strcmp(name, "forward"))) goto done;
     if (inventory->hooks & (1U << hook)) goto done;
@@ -359,7 +401,10 @@ static int inventory_rule(const struct nlmsghdr *h, Inventory *inv)
     const char *table = nftnl_rule_get_str(rule, NFTNL_RULE_TABLE);
     if (!table || strcmp(table, TABLE)) { result = 0; goto done; }
     const char *name = nftnl_rule_get_str(rule, NFTNL_RULE_CHAIN);
-    if (!name || (strcmp(name, "forward") && strcmp(name, "input"))) goto done;
+    if (!name) goto done;
+    bool eapol = !strcmp(name, "eapol_ingress");
+    if ((eapol && !inv->protected_mode) ||
+        (!eapol && strcmp(name, "forward") && strcmp(name, "input"))) goto done;
     iter = nftnl_expr_iter_create(rule);
     if (!iter) goto done;
     struct nftnl_expr *m = nftnl_expr_iter_next(iter);
@@ -373,7 +418,7 @@ static int inventory_rule(const struct nlmsghdr *h, Inventory *inv)
     memcpy(&index, value, sizeof(index));
     unsigned side = index == inv->ports[0].ifindex ? 0 : 1;
     if (index != inv->ports[side].ifindex) goto done;
-    bool count = false, lookup = false;
+    bool count = false, lookup = false, broute = false;
     uint64_t packets = 0, bytes = 0;
     for (struct nftnl_expr *e; (e = nftnl_expr_iter_next(iter)); ) {
         const char *kind = nftnl_expr_get_str(e, NFTNL_EXPR_NAME);
@@ -382,6 +427,11 @@ static int inventory_rule(const struct nlmsghdr *h, Inventory *inv)
             count = true;
             packets = nftnl_expr_get_u64(e, NFTNL_EXPR_CTR_PACKETS);
             bytes = nftnl_expr_get_u64(e, NFTNL_EXPR_CTR_BYTES);
+        } else if (!strcmp(kind, "meta") &&
+                   nftnl_expr_get_u32(e, NFTNL_EXPR_META_KEY) == NFT_META_BRI_BROUTE) {
+            if (broute || !nftnl_expr_is_set(e, NFTNL_EXPR_META_SREG) ||
+                nftnl_expr_get_u32(e, NFTNL_EXPR_META_SREG) != NFT_REG_1) goto done;
+            broute = true;
         } else if (!strcmp(kind, "lookup")) {
             const char *set = nftnl_expr_get_str(e, NFTNL_EXPR_LOOKUP_SET);
             if (lookup || !set || strcmp(set, SET)) goto done;
@@ -389,12 +439,13 @@ static int inventory_rule(const struct nlmsghdr *h, Inventory *inv)
         }
     }
     bool forward = !strcmp(name, "forward");
-    if (!count || forward != lookup) goto done;
+    if (!count || forward != lookup || eapol != broute) goto done;
     if (forward) {
         ++inv->forward[side];
         inv->stats->packets[side] += packets;
         inv->stats->bytes[side] += bytes;
-    } else ++inv->ingress[side];
+    } else if (eapol) ++inv->eapol[side];
+    else ++inv->ingress[side];
     ++inv->stats->rules;
     result = 0;
 done:
@@ -434,11 +485,13 @@ static int inventory_dump(Datapath *dp, uint16_t request, uint16_t response,
 int dp_stats(Datapath *dp, const Port ports[2], DatapathStats *stats)
 {
     *stats = (DatapathStats){0};
-    Inventory inv = {.ports = ports, .stats = stats};
+    Inventory inv = {.ports = ports, .stats = stats, .protected_mode = dp->protected_mode};
     unsigned count = dp->protected_mode ? 2 : 3;
     return inventory_dump(dp, NFT_MSG_GETCHAIN, NFT_MSG_NEWCHAIN, inventory_chain, &inv) ||
            inventory_dump(dp, NFT_MSG_GETRULE, NFT_MSG_NEWRULE, inventory_rule, &inv) ||
-           stats->chains != 3 || inv.ingress[0] != 1 || inv.ingress[1] != 1 ||
+           stats->chains != (dp->protected_mode ? 4U : 3U) ||
+           inv.eapol[0] != dp->protected_mode || inv.eapol[1] != dp->protected_mode ||
+           inv.ingress[0] != 1 || inv.ingress[1] != 1 ||
            inv.forward[0] != count || inv.forward[1] != count ? -1 : 0;
 }
 
