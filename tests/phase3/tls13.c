@@ -1,4 +1,5 @@
 #include "tls13.h"
+#include "exchange.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -42,6 +43,44 @@ static void reference_export(SSL *tls, const char *label, const uint8_t *context
                              size_t len, uint8_t *out, size_t size)
 {
     assert(SSL_export_keying_material(tls, out, size, label, strlen(label), context, len, 1));
+}
+
+static void mock_evidence_tunnel(SSL *client, SSL *server, const uint8_t ids[2][TEAP_ID])
+{
+    uint8_t device[EVIDENCE_ID] = {1};
+    uint8_t reference[EVIDENCE_DIGEST] = {2}, bad_measurement[EVIDENCE_DIGEST] = {3};
+    uint8_t challenge_record[EVIDENCE_REQUEST_WIRE], reply[EVIDENCE_REPLY_WIRE_MAX];
+    uint8_t received[EVIDENCE_REQUEST_WIRE];
+    _Static_assert((int) EVIDENCE_SESSION == (int) TEAP_ID, "TEAP session identifier length");
+    _Static_assert(sizeof(received) >= sizeof(reply), "test receive buffer");
+    EVP_PKEY *signer = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "prime256v1");
+    assert(signer);
+    unsigned char *der = NULL;
+    int der_length = i2d_PUBKEY(signer, &der);
+    assert(der_length > 0);
+    const unsigned char *cursor = der;
+    EVP_PKEY *public_key = d2i_PUBKEY(NULL, &cursor, der_length);
+    assert(public_key);
+    OPENSSL_free(der);
+
+    for (unsigned reject = 0; reject <= 1; ++reject) {
+        EvidenceChallenge challenge;
+        size_t length, written;
+        assert(!evidence_issue(&challenge, device, ids[1], 1, 10));
+        assert(!evidence_exchange_request(&challenge, challenge_record));
+        assert(SSL_write_ex(server, challenge_record, sizeof(challenge_record), &written));
+        assert(written == sizeof(challenge_record));
+        assert(SSL_read_ex(client, received, sizeof(received), &length));
+        assert(!evidence_exchange_reply(received, length, device, ids[0],
+                                        reject ? bad_measurement : reference,
+                                        signer, reply, &length));
+        assert(SSL_write_ex(client, reply, length, &written) && written == length);
+        assert(SSL_read_ex(server, received, sizeof(received), &length));
+        assert(evidence_exchange_accept(&challenge, received, length, reference, public_key, 2) ==
+               (reject ? -1 : 0));
+    }
+    EVP_PKEY_free(public_key);
+    EVP_PKEY_free(signer);
 }
 
 int main(int argc, char **argv)
@@ -98,6 +137,8 @@ int main(int argc, char **argv)
     assert(teap13_verify(server, cmk[1], binding, outer_a, sizeof(outer_a), different_b, sizeof(different_b), mac) == -1);
     mac[0] ^= 1;
     assert(teap13_verify(server, cmk[1], binding, outer_a, sizeof(outer_a), outer_b, sizeof(outer_b), mac) == -1);
+
+    mock_evidence_tunnel(client, server, id);
 
     // Independent HMAC-SHA256 vector over the zeroed binding and ordered outer TLVs.
     for (unsigned i = 0; i < TEAP_CMK; ++i) cmk[0][i] = i;

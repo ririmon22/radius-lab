@@ -51,3 +51,9 @@ TLS 1.3 TEAPの鍵導出とCompound MAC、模擬Evidenceの評価、評価済み
 ## Phase 3固定版への結線
 
 wpa_supplicant 2.12とFreeRADIUS 3.2.11のTEAPにTLS 1.3の鍵導出を接続した。既存EAP-TLSスタックと分けてビルドし、内側EAP-TLSとCrypto-Binding、保護されたResultを成功条件とする。ビルド、設定、単体及び実通信の判定は[固定版への接続記録](phase3_teap13_integration.md)に集約する。Phase 4〜5の統合は、Phase 3の実通信と拒否動作の確認後に再開する。
+
+## Phase 3再試験とPhase 4の再開地点
+
+修正版の4VMで正常通信、結合不一致時の最終EAP-Failure、Bだけ認可された状態での遮断、65秒後の遮断維持を確認した。元の読取専用ISOを復元し、試験プロセスの終了を確認した。[Phase 3再試験結果](phase3_teap13_integration.md)
+
+Phase 4は、版付きのChallenge／Responseと、TLSから独立に取得したSession-Idを使う署名済みEvidenceの受理・拒否を単体およびOpenSSL相互TLS上で確認した。再開地点は、独自レコードの搬送方式を固定した上で、両OSSのCrypto-Bindingから最終Resultまでの状態機械へ接続するところ。[Phase 4実装状況](phase4_evidence_exchange.md)

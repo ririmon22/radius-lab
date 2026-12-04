@@ -1,4 +1,5 @@
 #include "evidence.h"
+#include "exchange.h"
 #include "pair.h"
 #include <assert.h>
 #include <openssl/core_names.h>
@@ -32,6 +33,22 @@ int main(void)
     assert(evidence_accept(&expired, reference, reference, signer, signature, len, 10) == -1);
     assert(evidence_accept(&untrusted, reference, reference, other, signature, len, 1) == -1);
     assert(evidence_accept(&unsound, wrong, reference, signer, signature, len, 1) == -1);
+    uint8_t request[EVIDENCE_REQUEST_WIRE], reply[EVIDENCE_REPLY_WIRE_MAX];
+    uint8_t wrong_device[EVIDENCE_ID] = {8};
+    assert(!evidence_issue(&challenge, id, session[0], 1, 10));
+    assert(!evidence_exchange_request(&challenge, request));
+    assert(evidence_exchange_reply(request, sizeof(request), wrong_device, session[0],
+                                   reference, signer, reply, &len) == -1);
+    assert(evidence_exchange_reply(request, sizeof(request), id, session[1],
+                                   reference, signer, reply, &len) == -1);
+    assert(!evidence_exchange_reply(request, sizeof(request), id, session[0],
+                                    reference, signer, reply, &len));
+    EvidenceChallenge bad_wire = challenge, stale_wire = challenge;
+    assert(evidence_exchange_accept(&bad_wire, reply, len - 1, reference, signer, 2) == -1);
+    assert(evidence_exchange_accept(&bad_wire, reply, len, reference, signer, 2) == -1);
+    assert(evidence_exchange_accept(&stale_wire, reply, len, reference, signer, 10) == -1);
+    assert(!evidence_exchange_accept(&challenge, reply, len, reference, signer, 2));
+    assert(evidence_exchange_accept(&challenge, reply, len, reference, signer, 2) == -1);
     EVP_PKEY_free(other);
     EVP_PKEY_free(signer);
 
