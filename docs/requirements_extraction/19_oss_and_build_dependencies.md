@@ -63,3 +63,5 @@ A/B共にwpa_supplicant 2.12のMKA対応版を別ディレクトリでビルド�
 通常版は前節のwpa_supplicant 2.12とlibnl 3.7.0-1.el8を維持。Switchの保護モードにbridge `group_fwd_mask` と `meta broute` を使う。Noble 6.8.0-151-genericと既存nft 1.0.9-1ubuntu0.1で実測した。途中の更新試験だけAに [試験ビルド手順](../../scripts/phase1/build_test_rekey.sh) による別版を用い、局所のUnix制御口を通して上流KaYの更新要求を発行する。試験ビルドにPython 3と既存のCコンパイラ／GNU makeを使った。追加パッケージの導入はない。[4VMの証跡](../development/phase1_2_protected_trials.md)
 
 統合保護モードは上記のNobleカーネルと既存libmnl/libnftnlを再利用し、アプリ内でbridge nftables brouteと既存sysfsのマスクを管理する。ビルドには `NFT_META_BRI_BROUTE` を含むLinux UAPIヘッダーが必要。専用Switchゲストでコンパイルと動作を確認した。[運用初期化](../development/phase2_operational_init.md) · [Phase 3固定候補比較](../development/phase3_teap_source_review.md)
+
+Phase 3共通部はOpenSSLの `SSL_export_keying_material` とEVP_MAC、模擬EvidenceはEVP署名・検証と `RAND_bytes` を利用する。ホストの既存OpenSSL 3.5.5とRADIUSゲストの専用OpenSSL 3.5.10で、Cコンパイラ、pkg-config、Python 3を用いて[単体試験](../development/phase3_tls13_components.md)を実施した。ゲスト採用版のOpenSSL 3.5.10や既存OSS選定の変更はない。改修済みOSSへの統合とゲストの実リンク先の再照合は未実施。

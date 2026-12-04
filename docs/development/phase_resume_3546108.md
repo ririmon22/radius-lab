@@ -43,3 +43,7 @@ Phase 0更新版を専用Switchでビルドし、無関係なリンク通知中�
 ## 運用初期化とPhase 3再開地点
 
 Switch ControllerにEAPOL振り分け、閉鎖確認後のBridgeマスク設定、終了・失敗時の復元を統合した。4VM正常経路と隔離名前空間での既存ビット保持・競合試験を[運用初期化](phase2_operational_init.md)に記録。Phase 3は[固定ソースの候補比較](phase3_teap_source_review.md)まで進み、TLS 1.3の導出とCrypto-Bindingを両側で確認できる固定版の選定が再開地点。Phase 4・5は未着手。Phase 6の実機条件を同資料に記録。
+
+## Phase 3共通コンポーネントと独立試験
+
+TLS 1.3 TEAPの鍵導出とCompound MAC、模擬Evidenceの評価、評価済みペアの世代・期限・受領管理を独立コンポーネントとして実装し、単体確認した。実TEAPの採用判定・統合実測は保留。次は固定版のSupplicant／FreeRADIUSの状態機械への結線と、専用OpenSSLを使う隔離プロファイルでの正常・結合不一致試験。[実装と再開地点](phase3_tls13_components.md)
