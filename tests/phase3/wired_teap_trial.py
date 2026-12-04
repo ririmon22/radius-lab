@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shlex
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "step10"))
 from admission_trial import AdmissionTrial, exclusive_json, run_path
@@ -42,7 +43,11 @@ text = text.replace('== "supplicant-a") {', '== "supplicant-a" || '
                     '&TLS-Client-Cert-Common-Name == "supplicant-b") {')
 block = " authenticate {\n  eap\n }\n}"
 assert text.count(block) == 2
-text = text.replace(block, block[:-1] + " post-auth {\n" + policy + "\n }\n}", 1)
+text = text.replace(block, block[:-1] + " post-auth {\n" + policy +
+                    "\n  teap_outcome\n  Post-Auth-Type REJECT {\n   teap_outcome\n  }\n }\n}", 1)
+(site.parent.parent / "mods-enabled" / "teap_outcome").write_text(
+    'linelog teap_outcome {\n filename = "' + str(site.parent.parent.parent / "outcomes.log") +
+    '"\n format = "radius-outcome=%{reply:Packet-Type} nas=%{request:NAS-Identifier}"\n}\n')
 site.write_text(text)
 '''
         self.cmd("radius", f"sudo python3 -c {guest_python(setup)} {site} {encoded}")
@@ -111,6 +116,13 @@ for line in text.splitlines():
             f"sleep .2; done; grep -F 'RLAB test: corrupted Compound MAC' {log} && "
             f"grep -F 'CTRL-EVENT-EAP-FAILURE' {log} && ! grep -q 'CTRL-EVENT-EAP-SUCCESS' {log}")
         self.exchange("bindingreject", False, self.status(False, "admission_a=unknown admission_b=allow"))
+        self.record["radius_reject"] = self.cmd(
+            "radius", f"sudo grep -Fx 'radius-outcome=Access-Reject nas=phase0-lan-a' {self.base}/radius/outcomes.log")
+        self.record["nas_reject"] = self.cmd(
+            "switch", f"sudo grep -F 'lan-a: CTRL-EVENT-EAP-FAILURE2' {self.base}/nas/hostapd.log")
+        time.sleep(65)
+        self.record["no_success_after_65s"] = self.cmd("a", f"! grep -q 'CTRL-EVENT-EAP-SUCCESS' {log}")
+        self.exchange("aftertimeout", False, self.status(False, "accepted_a=0"))
 
 
 def main():

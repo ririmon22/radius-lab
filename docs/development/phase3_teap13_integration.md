@@ -64,3 +64,13 @@ seedはTEAP Type 55をExporterコンテキストとする40 octet。鍵履歴は
 引継ぎ時にQMPでA、B、Switch、RADIUSの全VMが稼働中と確認した。各ゲストのプロセス一覧では、`radiusd`、`eapol_test`、`wpa_supplicant`、`hostapd`、`switch_controller`、`make`、`cc1` は観測されなかった。A/Bは修正版ソースISO、RADIUSはTEAP試験ISOを `/mnt/rlab-teap` に読取専用でマウントした状態。Switchの既設ISOは `/mnt/step07c` に残っている。試験プロセスの追加起動やISOの交換を伴わずに状態を確認した。
 
 再開時はA/BのソースISOをアンマウントし、元の資格情報入りISOを `/mnt/step07c` に復元する。RADIUSのTEAP試験ISOは再試験まで必要で、OCSP応答の期限を先に照合する。修正版で通常と `--binding-reject` を別の試行IDで実行し、AのEAP-Failure、hostapdの拒否、認証済みBだけでは双方向転送できないことを確認する。TEAP試験完了後はRADIUSの元のISOも復元する。Phase 3の完了判定とPhase 4〜5のトンネル統合は、修正版の再試験後に行う。
+
+## 修正版での4VM再試験
+
+A/Bは元の資格情報入りISOを復元し、RADIUSゲストのUTC時刻と既存OCSP応答の `Next Update` を照合した。再開時のRADIUS時刻は2026-12-04 12:27:07 UTC、有効期限は2026-12-05 10:36:04 UTCだった。TLS 1.3、CRL、OCSPの設定は維持した。
+
+- `teapr3normal01` は合格。A/Bとも外側TEAP Type 55、TLS 1.3、TLS_AES_128_GCM_SHA256、内側EAP-TLS、最終EAP-Successを記録した。修正版の最終EAP判定に必要なCrypto-Bindingと保護されたResultは固定版接続パッチの成功ゲートとして照合した。hostapdで両端が認証され、Aのみの認証では閉鎖、両端認可でSwitchがルールを適用し、双方向pingはともに終了0、AのLogoff後はともに終了1。両端の初期閉鎖も確認した。証跡は `phase3-wired-teapr3normal01.json`。
+- `teapr3reject01` ではAのCompound MAC故障注入マーカー、RADIUSのAccess-Reject、Aの最終EAP-Failure、hostapdのA拒否を照合した。Bが認証・認可済みの時点でも転送は閉鎖され、双方向pingはともに終了1。65秒後もAの成功イベントは観測されなかった。試行は65秒後にもBの認可が維持されることを要求したため、その時点の疎通確認へ進まず終了した。再試験ではBのみ認可の確認を拒否直後に維持し、65秒後はAの失敗継続と双方向閉鎖を要求した。証跡は `phase3-wired-teapr3reject01.json`。
+- `teapr3reject02` は合格。Aの改変、RADIUSのAccess-Reject、Aの最終EAP-Failure、hostapdの拒否を再確認した。直後はBが認証・認可済みでも、A/B両方向のpingは終了1。65秒後もAのEAP-Successはなく、Switchは `accepted_a=0`、`transfer=closed`、`lease_ms=0` で、双方向とも終了1。65秒後にはBの認可も解除されていた。証跡は `phase3-wired-teapr3reject02.json`。
+
+Phase 3の今回の機能試験は合格。断片化したOuter TLV、再送・順序異常の網羅的な検証は引き続き未実施。全試行で後処理完了が記録され、各VMで既設ISOの読取専用マウントに戻った。試験用プロセスと `br-rlab10` の残存なしを確認した。後処理の証跡は `resume-r3-clean-{a,b,switch,radius}.json`。
