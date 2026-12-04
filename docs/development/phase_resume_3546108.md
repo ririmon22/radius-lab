@@ -47,3 +47,7 @@ Switch ControllerにEAPOL振り分け、閉鎖確認後のBridgeマスク設定�
 ## Phase 3共通コンポーネントと独立試験
 
 TLS 1.3 TEAPの鍵導出とCompound MAC、模擬Evidenceの評価、評価済みペアの世代・期限・受領管理を独立コンポーネントとして実装し、単体確認した。実TEAPの採用判定・統合実測は保留。次は固定版のSupplicant／FreeRADIUSの状態機械への結線と、専用OpenSSLを使う隔離プロファイルでの正常・結合不一致試験。[実装と再開地点](phase3_tls13_components.md)
+
+## Phase 3固定版への結線
+
+wpa_supplicant 2.12とFreeRADIUS 3.2.11のTEAPにTLS 1.3の鍵導出を接続した。既存EAP-TLSスタックと分けてビルドし、内側EAP-TLSとCrypto-Binding、保護されたResultを成功条件とする。ビルド、設定、単体及び実通信の判定は[固定版への接続記録](phase3_teap13_integration.md)に集約する。Phase 4〜5の統合は、Phase 3の実通信と拒否動作の確認後に再開する。

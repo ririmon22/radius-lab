@@ -28,3 +28,5 @@
 ## 既存構成の回帰実測
 
 隔離4VMで既存バイナリを再利用した。`p3baseline01` はA/B EAP-TLS、認可後の双方向通信、無関係なリンク通知後の継続、対象ポート断・復帰後の遮断を確認。`p3protected01` は両端EAP-TLS、事前共有MKA、MACsec上の双方向UDP、平文遮断、マスク復元を確認。両試行とも終了0で後処理成功。単体ゲストの証跡は `phase3-unit-radius-01.json`、回帰は `phase1-p3baseline01.json` と `phase1-p3protected01.json`。既存回帰の成功はTEAPのNAS反映を示さない。
+
+固定版への接続パッチと別プロファイルのビルド・検査結果は[Phase 3 TLS 1.3 TEAP固定版への接続](phase3_teap13_integration.md)に記録する。
