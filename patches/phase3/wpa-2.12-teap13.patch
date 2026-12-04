@@ -230,7 +230,7 @@
  		tmp = eap_teap_tlv_result(TEAP_STATUS_FAILURE, 0);
  		resp = wpabuf_concat(tmp, resp);
  
-@@ -1045,8 +1029,8 @@
+@@ -1045,14 +1029,14 @@
  	}
  
  	if (resp && tlv.result == TEAP_STATUS_SUCCESS && !failed &&
@@ -240,7 +240,24 @@
 +		data->success = 1;
  		/* Successfully completed Phase 2 */
  		wpa_printf(MSG_DEBUG,
- 			   "EAP-TEAP: Authentication completed successfully");
+-			   "EAP-TEAP: Authentication completed successfully");
++			   "EAP-TEAP: Protected Result verified; awaiting final EAP result");
+ 		ret->methodState = METHOD_MAY_CONT;
+ 		data->on_tx_completion = METHOD_DONE;
+-		ret->decision = DECISION_UNCOND_SUCC;
++		ret->decision = DECISION_COND_SUCC;
+ 	}
+ 
+ 	if (!resp) {
+@@ -1112,7 +1096,7 @@
+ 				   "EAP-TEAP: Mark authentication completed at full TX of fragments");
+ 			ret->methodState = data->on_tx_completion;
+ 			data->on_tx_completion = 0;
+-			ret->decision = DECISION_UNCOND_SUCC;
++			ret->decision = DECISION_COND_SUCC;
+ 		}
+ 		return res;
+ 	}
 @@ -1515,6 +1499,8 @@
  	data->done_on_tx_completion = 0;
  	data->resuming = 1;

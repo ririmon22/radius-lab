@@ -6,6 +6,8 @@ media=$(realpath "${1:?private synthetic STEP 07-C fixture directory required}")
 prefix=$(realpath "${2:?TEAP FreeRADIUS installation prefix required}")
 peer=$(realpath "${3:?TEAP eapol_test binary required}")
 work=$(realpath -m "${4:?new private trial directory required}")
+expected=${5:-accept}
+case "$expected" in accept|binding-reject) ;; *) exit 2 ;; esac
 export OPENSSL_CONF="$media/openssl-policy.cnf"
 mkdir -m 700 "$work"
 cp -a "$prefix/etc/raddb" "$work/raddb"
@@ -119,15 +121,36 @@ daemon=$!
 trap 'kill "$daemon" 2>/dev/null || true; wait "$daemon" 2>/dev/null || true' EXIT
 for attempt in {1..40}; do
     kill -0 "$daemon"
-    if grep -q 'Ready to process requests' "$work/server.log"; then break; fi
+    if grep -qs 'Ready to process requests' "$work/server.log"; then break; fi
     sleep 0.1
 done
 grep -q 'Ready to process requests' "$work/server.log"
 # Persist only an allowlist of outcome lines. eapol_test debug can display protocol attributes.
+set +e
 "$peer" -c "$work/peer.conf" -a 127.0.0.1 -p 18130 -s "$secret" -t 12 2>&1 |
     awk '/^(SUCCESS|FAILURE|MPPE keys OK: [0-9]+  mismatch: [0-9]+)$/ ||
          /CTRL-EVENT-EAP-(SUCCESS|FAILURE|METHOD|TLS-CERT-ERROR)/ ||
-         /TLSv1\.3|Compound MAC did not match|Authentication completed successfully/ {print}' |
+         /^RADIUS message: code=[23] \(Access-(Accept|Reject)\)/ ||
+         /TLSv1\.3|Compound MAC did not match|Authentication completed successfully|Protected Result verified|RLAB test: corrupted Compound MAC/ {print}' |
     tee "$work/peer-summary.log"
-grep -qx 'SUCCESS' "$work/peer-summary.log"
-grep -qx 'MPPE keys OK: 1  mismatch: 0' "$work/peer-summary.log"
+trial_status=("${PIPESTATUS[@]}")
+set -e
+test "${trial_status[1]}" -eq 0
+test "${trial_status[2]}" -eq 0
+case "$expected" in
+    accept)
+        test "${trial_status[0]}" -eq 0
+        grep -qx 'SUCCESS' "$work/peer-summary.log"
+        grep -qx 'MPPE keys OK: 1  mismatch: 0' "$work/peer-summary.log"
+        grep -q '^RADIUS message: code=2 (Access-Accept)' "$work/peer-summary.log"
+        ;;
+    binding-reject)
+        test "${trial_status[0]}" -ne 0
+        grep -q 'RLAB test: corrupted Compound MAC' "$work/peer-summary.log"
+        grep -q '^RADIUS message: code=3 (Access-Reject)' "$work/peer-summary.log"
+        grep -qx 'FAILURE' "$work/peer-summary.log"
+        if grep -Eq '^SUCCESS$|^RADIUS message: code=2|CTRL-EVENT-EAP-SUCCESS' "$work/peer-summary.log"; then
+            exit 1
+        fi
+        ;;
+esac

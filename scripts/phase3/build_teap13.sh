@@ -3,16 +3,23 @@
 set -euo pipefail
 umask 077
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-role=${1:?peer or server required}
+role=${1:?peer, peer-prepared, or server required}
 archive=$(realpath "${2:?verified source archive required}")
 work=$(realpath -m "${3:?new build directory required}")
 ssl=${4:-}
+prepared=0
 case "$role" in
-    peer)
+    peer|peer-prepared)
         tree=wpa_supplicant-2.12
         digest=08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6
         patch_name=wpa-2.12-teap13.patch
         target=src/crypto
+        if [[ $role == peer-prepared ]]; then
+            prepared=1
+            digest=${5:?SHA-256 of the prepared peer archive required}
+            [[ $digest =~ ^[0-9a-f]{64}$ ]]
+            role=peer
+        fi
         ;;
     server)
         tree=freeradius-server-3.2.11
@@ -26,14 +33,17 @@ printf '%s  %s\n' "$digest" "$archive" | sha256sum --strict -c
 mkdir -m 700 "$work"
 tar -xzf "$archive" -C "$work"
 cd "$work/$tree"
-patch --batch --forward --fuzz=0 -p1 < "$repo/patches/phase3/$patch_name"
-if [[ $role == server ]]; then
-    for name in ocsp-staple protected-success; do
-        patch --batch --forward --fuzz=0 -p1 < "$repo/scripts/step07c/freeradius-3.2.11-$name.patch"
-    done
+if [[ $prepared == 0 ]]; then
+    patch --batch --forward --fuzz=0 -p1 < "$repo/patches/phase3/$patch_name"
+    if [[ $role == server ]]; then
+        for name in ocsp-staple protected-success; do
+            patch --batch --forward --fuzz=0 -p1 < "$repo/scripts/step07c/freeradius-3.2.11-$name.patch"
+        done
+    fi
+    cp "$repo/src/teap/tls13.h" "$target/rlab_teap13.h"
+    sed 's/"tls13.h"/"rlab_teap13.h"/' "$repo/src/teap/tls13.c" > "$target/rlab_teap13.c"
 fi
-cp "$repo/src/teap/tls13.h" "$target/rlab_teap13.h"
-sed 's/"tls13.h"/"rlab_teap13.h"/' "$repo/src/teap/tls13.c" > "$target/rlab_teap13.c"
+if [[ ${RLAB_TEAP_PREPARE_ONLY:-0} == 1 ]]; then exit 0; fi
 
 if [[ $role == peer ]]; then
     cd wpa_supplicant
