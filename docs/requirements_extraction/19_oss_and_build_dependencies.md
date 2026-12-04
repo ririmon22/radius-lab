@@ -1,0 +1,44 @@
+# 使用OSSとビルド環境の依存関係
+
+[Phase 0最終評価](../development/level0_step12_final_evaluation.md)の実測構成を基準とする。版は再現のための記録。後続Phaseの選択は[ロードマップ](../../ROADMAP.md)と[端末間保護の設計](../development/e2e_architecture.md)に従う。
+
+## Phase 0の基準構成
+
+| ノード | OS・使用OSS | ビルド時の依存 | 実行時の依存と用途 |
+|---|---|---|---|
+| 仮想化ホスト | QEMU 10.2.1、Linux KVM | 既存のQEMUを利用。配布物の照合に `gpgv`・`sha256sum`、VM資材に `qemu-img`・`cloud-localds` | KVMへのアクセス、4 VM分のqcow2とNoCloud媒体、3本の独立したUnix Socket、virtio NIC、QMP・仮想シリアル・filter-dump |
+| 端末A／B | AlmaLinux 8.10、wpa_supplicant 2.12、専用OpenSSL 3.5.10 | Cコンパイラ、GNU make、pkgconf。wpa_supplicantは有線・802.1X・EAP-TLS・Unix制御IFを有効にし、専用OpenSSLのヘッダーとライブラリを指定 | wpa_supplicant、専用OpenSSL実体、有線アクセスIF、端末ごとの鍵・証明書・信頼設定。自作CアプリからUnix制御ソケットを利用 |
+| Switch | Ubuntu 24.04、Linux 6.8.0-151-generic、hostapd 2.12.1、Linux Bridge、nftables 1.0.9-1ubuntu0.1、libmnl 1.0.5-2build1、libnftnl 1.2.6-2build1 | `build-essential`、`pkg-config`、`libmnl-dev`、`libnftnl-dev`。hostapdは有線・外部RADIUSクライアント・Unix制御IFの構成でビルド | Bridgeとnf_tablesのbridge family、Netlink、libmnl/libnftnl、hostapd、NASの共有秘密と独立したS–R経路。nft CLIは構築・診断に使用 |
+| RADIUS | Ubuntu 22.04、FreeRADIUS 3.2.11＋リポジトリ内の限定改修、専用OpenSSL 3.5.10 | `build-essential`、`pkg-config`、`libtalloc-dev`、専用OpenSSLのヘッダー・ライブラリ。正規表現等の追加依存は固定ソースのconfigure結果とSTEP 07-Cの採用ビルド記録で確認。EAP-TLSとlinelogを有効化 | 専用prefixのradiusdとモジュール、対応するlibssl/libcrypto、raddb、端末信頼・失効情報、サーバー鍵・証明書、RADIUS共有秘密。OCSP stapleと保護成功順序は採用パッチを含めて評価 |
+
+### 自作Cアプリ
+
+ルートの [Makefile](../../Makefile) はGNU C11を使う。`HOSTAP_SRC` は固定したwpa_supplicant 2.12の展開先を指定し、同じツリーの `wpa_ctrl.c` と `os_unix.c` を使用する。Switchのビルドでは `pkg-config` で `libmnl` と `libnftnl` のコンパイル・リンク引数を取り、pthreadをリンクする。フルビルドの確認は `make all test`。OpenSSLへのリンクを照合する対象はEAP/TLSを実行するOSSバイナリと該当モジュール。
+
+## 資格情報構成による追加依存
+
+| 構成 | 用意するもの | 実行時に確認する依存 |
+|---|---|---|
+| OpenSSL生成の自己署名証明書を直接信頼 | OpenSSL CLIで作成した端末・サーバー別の鍵と証明書、相手証明書の信頼登録 | サプリカントとRADIUSの相互直接信頼への対応を事前確認。既存Phase 0のCRL・OCSP付き構成とは別プロファイルとして記録 |
+| OpenSSLで作ったローカル試験CA | OpenSSL CLI、試験CA、別々のリーフ鍵・証明書、CRL、試験用OCSP応答 | 端末証明書検証用CRLとサーバー証明書用OCSP Stapling。試験CAの発行処理は認証サービスの外で実施 |
+| 製造者発行IDevID | 対応実機、製造者の信頼情報、署名インターフェース、必要に応じてベンダーのドライバや暗号プロバイダ | 製品選定後に、対象OS・EAP実装からの鍵利用と失効方式を確認 |
+
+[検証項目と資格情報の適用範囲](18_security_verification_items.md)
+
+## 後続Phaseの依存
+
+| Phase | 使用候補・前提 | 固定前に確認する点 |
+|---|---|---|
+| 1〜2 | hostap系のwpa_supplicant MKA、端末Linux Kernel MACsec、診断用のiproute2 | 採用するゲストkernelのMACsec対応、wpa_supplicantのMKAとLinux MACsecドライバのビルド設定・依存、同一IFでの有線EAPとの共存、SwitchでのMKAとMACsecの透過。固定版と設定はPhaseで確定 |
+| 3〜5 | トンネル型EAPの実装候補、既存OpenSSL、模擬Evidence向けの試験署名鍵 | TLS 1.3・暗号結合・拡張メッセージを固定版ソースで確認。評価・共通CAK配送の実装依存は方式確定後に記録 |
+| 6 | 商用スイッチと実機NIC | 型番・ファームウェアを固定し、同一ポートで802.1X、MKA透過、MACsec透過が共存することを確認 |
+
+比較記録にはFreeRADIUS 4系、hostapd内蔵RADIUS、OVS 3.7.1がある。Phase 0の基準は上表のFreeRADIUS 3.2.11限定改修とLinux Bridge＋nftables。
+
+## ビルドの再現に残す情報
+
+- 配布物の版・署名・SHA-256、ゲストイメージの識別子、カーネルと開発用／実行用パッケージの実版、適用パッチのコミット。
+- コンパイラの版、hostapのビルド設定、FreeRADIUSのconfigure結果、専用OpenSSLのprefixと実リンク先、`make all test`の結果。
+- 固定版の取得と持込みは既存の署名照合・読取り専用ISOの手順を参照。秘密鍵と共有秘密は試験環境で管理する。
+
+[ビルド仕様](../development/level0_build_specification.md) · [STEP 07-A／B 環境構築・配布物](../development/level0_step07_environment_build.md) · [STEP 07-C RADIUSビルド・採用パッチ](../development/level0_step07c_radius_feasibility.md)
