@@ -168,12 +168,18 @@ static int rule(Transaction *tx, const Port *from, const Port *to, uint16_t prot
     if (!r) return -1;
     int result = -1;
     uint16_t eth = htons(proto);
+    const uint8_t pae_group[ETH_ALEN] = {0x01, 0x80, 0xc2, 0x00, 0x00, 0x03};
+    const uint8_t mka_type = 5;
+    bool mka = to && proto == ETH_P_PAE;
     if (nftnl_rule_set_str(r, NFTNL_RULE_TABLE, TABLE) ||
         nftnl_rule_set_str(r, NFTNL_RULE_CHAIN, to ? "forward" : "input") ||
         meta(r, NFT_META_IIF, from->ifindex) ||
         (to && meta(r, NFT_META_OIF, to->ifindex)) ||
         payload(r, ETH_ALEN, from->mac, ETH_ALEN) ||
-        payload(r, 2 * ETH_ALEN, &eth, sizeof(eth)) || verdict(r, to != NULL)) goto done;
+        payload(r, 2 * ETH_ALEN, &eth, sizeof(eth)) ||
+        (mka && (payload(r, 0, pae_group, sizeof(pae_group)) ||
+                 payload(r, ETH_HLEN + 1, &mka_type, sizeof(mka_type)))) ||
+        verdict(r, to != NULL)) goto done;
     nftnl_rule_nlmsg_build_payload(message(tx, NFT_MSG_NEWRULE, NLM_F_CREATE | NLM_F_APPEND), r);
     result = 0;
 done:
@@ -200,10 +206,13 @@ static int provision(Transaction *tx, const Port ports[2])
     nftnl_set_set_u64(s, NFTNL_SET_TIMEOUT, LEASE_MS);
     nftnl_set_nlmsg_build_payload(message(tx, NFT_MSG_NEWSET, NLM_F_CREATE | NLM_F_EXCL), s);
     nftnl_set_free(s);
-    const uint16_t allowed[] = {ETH_P_IP, ETH_P_IPV6, ETH_P_ARP};
+    const uint16_t plain[] = {ETH_P_IP, ETH_P_IPV6, ETH_P_ARP};
+    const uint16_t protected[] = {ETH_P_PAE, ETH_P_MACSEC};
+    const uint16_t *allowed = tx->dp->protected_mode ? protected : plain;
+    unsigned count = tx->dp->protected_mode ? 2 : 3;
     for (unsigned i = 0; i < 2; ++i) {
         if (!next(tx) || rule(tx, &ports[i], NULL, ETH_P_PAE)) return -1;
-        for (unsigned j = 0; j < sizeof(allowed) / sizeof(allowed[0]); ++j)
+        for (unsigned j = 0; j < count; ++j)
             if (!next(tx) || rule(tx, &ports[i], &ports[1 - i], allowed[j])) return -1;
     }
     return 0;
@@ -217,8 +226,9 @@ static void begin(Transaction *tx, Datapath *dp, char *buffer, size_t size)
     nftnl_batch_begin(mnl_nlmsg_batch_current(tx->batch), ++dp->seq);
 }
 
-int dp_open(Datapath *dp, const Port ports[2])
+int dp_open(Datapath *dp, const Port ports[2], bool protected_mode)
 {
+    dp->protected_mode = protected_mode;
     dp->socket = mnl_socket_open2(NETLINK_NETFILTER, SOCK_CLOEXEC);
     if (!dp->socket || mnl_socket_bind(dp->socket, 0, MNL_SOCKET_AUTOPID)) goto fail;
     char buffer[16384];
@@ -425,10 +435,11 @@ int dp_stats(Datapath *dp, const Port ports[2], DatapathStats *stats)
 {
     *stats = (DatapathStats){0};
     Inventory inv = {.ports = ports, .stats = stats};
+    unsigned count = dp->protected_mode ? 2 : 3;
     return inventory_dump(dp, NFT_MSG_GETCHAIN, NFT_MSG_NEWCHAIN, inventory_chain, &inv) ||
            inventory_dump(dp, NFT_MSG_GETRULE, NFT_MSG_NEWRULE, inventory_rule, &inv) ||
            stats->chains != 3 || inv.ingress[0] != 1 || inv.ingress[1] != 1 ||
-           inv.forward[0] != 3 || inv.forward[1] != 3 ? -1 : 0;
+           inv.forward[0] != count || inv.forward[1] != count ? -1 : 0;
 }
 
 void dp_close(Datapath *dp)

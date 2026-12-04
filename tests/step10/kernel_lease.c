@@ -20,7 +20,7 @@ int main(void)
     links_close(&links);
     Datapath dp = {0};
     uint64_t current;
-    assert(dp_open(&dp, ports) == 0);
+    assert(dp_open(&dp, ports, false) == 0);
     DatapathStats stats;
     assert(dp_stats(&dp, ports, &stats) == 0);
     assert(stats.chains == 3 && stats.rules == 8);

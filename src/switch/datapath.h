@@ -5,8 +5,8 @@
 #include <stdint.h>
 
 typedef struct { unsigned ifindex; uint8_t mac[6]; } Port;
-typedef struct { struct mnl_socket *socket; uint32_t seq; } Datapath;
-int dp_open(Datapath *dp, const Port ports[2]);
+typedef struct { struct mnl_socket *socket; uint32_t seq; bool protected_mode; } Datapath;
+int dp_open(Datapath *dp, const Port ports[2], bool protected_mode);
 int dp_apply(Datapath *dp, unsigned lease_ms);
 int dp_read(Datapath *dp, uint64_t *remaining_ms);
 typedef struct { uint64_t packets[2], bytes[2]; unsigned chains, rules; } DatapathStats;

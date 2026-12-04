@@ -90,7 +90,8 @@ int main(int argc, char **argv)
     Setting cfg[] = {{"bridge",{0}}, {"port_a",{0}}, {"port_b",{0}},
                      {"mac_a",{0}}, {"mac_b",{0}}, {"control_a",{0}}, {"control_b",{0}},
                      {"radius_session_seconds",{0}}};
-    if (argc != 2 || config_load(argv[1], cfg, 8) || strcmp(cfg[7].value, "300")) return 2;
+    bool protected_mode = argc == 3 && !strcmp(argv[2], "--protected");
+    if ((argc != 2 && !protected_mode) || config_load(argv[1], cfg, 8) || strcmp(cfg[7].value, "300")) return 2;
     Port ports[2];
     for (unsigned i = 0; i < 2; i++) {
         if (!safe_name(cfg[1+i].value) || !mac_parse(cfg[3+i].value, ports[i].mac)) return 2;
@@ -118,7 +119,7 @@ int main(int argc, char **argv)
     int rc = 1;
     signals_init();
     DatapathStats stats;
-    if (dp_open(&dp, ports) || apply(&dp, 0, &actual) ||
+    if (dp_open(&dp, ports, protected_mode) || apply(&dp, 0, &actual) ||
         dp_stats(&dp, ports, &stats) || links_open(&links)) goto done;
     puts("commands: status close resync quit");
     while (!stopping()) {
