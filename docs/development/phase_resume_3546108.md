@@ -39,3 +39,7 @@ Phase 0更新版を専用Switchでビルドし、無関係なリンク通知中�
 ## 4VM回帰・MKA・MACsec
 
 最新Phase 0 Switchの専用ゲストビルドと、認証・認可、無関係なリンク通知後の継続、対象ポート断・復帰後の閉鎖を実測した。Phase 1・2の別VMでの正常経路、UDP送受信、試験用トリガーによるSAK更新と連続UDPを[4VM実測記録](phase1_2_protected_trials.md)に追加。Phase 3は固定ソース調査に着手。異常系、正式な合格判定、商用Switchの検証は記録の残件欄を参照。
+
+## 運用初期化とPhase 3再開地点
+
+Switch ControllerにEAPOL振り分け、閉鎖確認後のBridgeマスク設定、終了・失敗時の復元を統合した。4VM正常経路と隔離名前空間での既存ビット保持・競合試験を[運用初期化](phase2_operational_init.md)に記録。Phase 3は[固定ソースの候補比較](phase3_teap_source_review.md)まで進み、TLS 1.3の導出とCrypto-Bindingを両側で確認できる固定版の選定が再開地点。Phase 4・5は未着手。Phase 6の実機条件を同資料に記録。
