@@ -42,3 +42,7 @@
 - 固定版の取得と持込みは既存の署名照合・読取り専用ISOの手順を参照。秘密鍵と共有秘密は試験環境で管理する。
 
 [ビルド仕様](../development/level0_build_specification.md) · [STEP 07-A／B 環境構築・配布物](../development/level0_step07_environment_build.md) · [STEP 07-C RADIUSビルド・採用パッチ](../development/level0_step07c_radius_feasibility.md)
+
+## Phase 1再開時の依存確認
+
+既存A/BのLinux 4.18.0-553.187.1.el8_10.x86_64で `CONFIG_MACSEC=m` とモジュール実体を確認した。現行wpa_supplicantは有線・EAP-TLS構成。MACsec用のlibnl開発メタデータをゲストの標準pkg-config検索範囲から取得できなかった。wpa_supplicant 2.12の固定ソースでは `CONFIG_DRIVER_MACSEC_LINUX` がlibnlとroute用リンクを要求する。追加するビルド候補はlibnl-3、libnl-genl-3、libnl-route-3と対応ヘッダー。[専用ゲスト用ビルド手順](../../scripts/phase1/build_supplicant.sh)に `CONFIG_MACSEC` と `CONFIG_DRIVER_MACSEC_LINUX` を追加した構成を記録した。libnlの採用版、署名、ハッシュ、リンク先は未確定。両端のビルドとMKA動作は未実施。
