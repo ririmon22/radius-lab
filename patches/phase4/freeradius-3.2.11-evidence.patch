@@ -1,0 +1,157 @@
+--- a/src/modules/rlm_eap/types/rlm_eap_teap/eap_teap.c
++++ b/src/modules/rlm_eap/types/rlm_eap_teap/eap_teap.c
+@@ -18,6 +18,9 @@
+ 
+ #include "eap_teap.h"
+ #include "rlab_teap13.h"
++#include "teap_experimental.h"
++#include "registry.h"
++#include <time.h>
+ #include "eap_teap_crypto.h"
+ #include <freeradius-devel/sha1.h>
+ #include <openssl/ssl.h>
+@@ -1108,8 +1111,10 @@
+ 
+ 		t->sent_basic_password = false;
+ 
+-		t->result_final = true;
+-		eap_teap_append_result(request, tls_session, reply->code);
++		if (!getenv("RLAB_TEAP_EVIDENCE_SERVER")) {
++			t->result_final = true;
++			eap_teap_append_result(request, tls_session, reply->code);
++		}
+ 
+ 		tls_session->authentication_success = true;
+ 		rcode = RLM_MODULE_OK;
+@@ -1761,6 +1766,76 @@
+ }
+ 
+ 
++struct rlab_evidence_session {
++	EvidenceRegistry registry;
++	const EvidenceRegistration *entry;
++	TeapEvidencePolicy policy;
++};
++
++static int rlab_evidence_free(struct rlab_evidence_session *evidence)
++{
++	evidence_registry_clear(&evidence->registry);
++	return 0;
++}
++
++static PW_CODE rlab_evidence_start(REQUEST *request, eap_handler_t *handler,
++				  tls_session_t *tls_session, const char *path)
++{
++	teap_tunnel_t *t = tls_session->opaque;
++	struct timespec now;
++	uint8_t session[TEAP_ID], wire[TEAP_EXPERIMENTAL_REQUEST];
++	struct rlab_evidence_session *evidence = talloc_zero(t, struct rlab_evidence_session);
++	if (!evidence)
++		return PW_CODE_ACCESS_REJECT;
++	talloc_set_destructor(evidence, rlab_evidence_free);
++	if (evidence_registry_load(&evidence->registry, path, false))
++		goto reject;
++	evidence->entry = evidence_registry_select(tls_session->ssl, evidence->registry.entries,
++						   evidence->registry.count);
++	if (!evidence->entry || clock_gettime(CLOCK_MONOTONIC, &now) ||
++	    teap13_id(tls_session->ssl, session) ||
++	    teap_experimental_begin(&evidence->policy, handler->eap_ds->response->id + 1,
++				    t->authenticated, true, evidence->entry->device,
++				    session, now.tv_sec, now.tv_sec + 15, wire))
++		goto reject;
++	t->evidence = evidence;
++	eap_teap_tlv_append(request, tls_session, EAP_TEAP_TLV_EAP_PAYLOAD, true,
++			    sizeof(wire) - 4, wire + 4);
++	return PW_CODE_ACCESS_CHALLENGE;
++
++reject:
++	talloc_free(evidence);
++	return PW_CODE_ACCESS_REJECT;
++}
++
++static PW_CODE rlab_evidence_receive(REQUEST *request, tls_session_t *tls_session,
++				     const uint8_t *data, size_t length)
++{
++	teap_tunnel_t *t = tls_session->opaque;
++	struct rlab_evidence_session *evidence = t->evidence;
++	struct timespec now;
++
++	if (clock_gettime(CLOCK_MONOTONIC, &now) ||
++	    teap_experimental_verify(&evidence->policy, data, length, evidence->entry->reference,
++				     evidence->entry->verification_key, now.tv_sec) ||
++	    teap13_chain(tls_session->ssl, t->imck_msk.simck, NULL, 0,
++			 t->imck_msk.simck, t->imck_msk.cmk) ||
++	    (t->imck_emsk_available &&
++	     teap13_chain(tls_session->ssl, t->imck_emsk.simck, NULL, 0,
++			  t->imck_emsk.simck, t->imck_emsk.cmk))) {
++		RWARN("Phase 4: Evidence rejected");
++		return PW_CODE_ACCESS_REJECT;
++	}
++	t->imckc++;
++	RINFO("Phase 4: Evidence accepted");
++	eap_teap_append_crypto_binding(request, tls_session);
++	eap_teap_append_result(request, tls_session, PW_CODE_ACCESS_ACCEPT);
++	t->result_final = true;
++	eap_teap_append_result(request, tls_session, PW_CODE_ACCESS_ACCEPT);
++	tls_handshake_send(request, tls_session);
++	return PW_CODE_ACCESS_CHALLENGE;
++}
++
+ static PW_CODE eap_teap_process_tlvs(REQUEST *request, eap_handler_t *eap_session,
+ 				     tls_session_t *tls_session, VALUE_PAIR *teap_vps)
+ {
+@@ -1879,6 +1954,24 @@
+ 		}
+ 	}
+ 
++	const char *evidence_path = getenv("RLAB_TEAP_EVIDENCE_SERVER");
++	if (evidence_path && gotcryptobinding && !t->evidence) {
++		talloc_free(fake);
++		if (!gotintermedresult || gotresult || t->result_final)
++			return PW_CODE_ACCESS_REJECT;
++		return rlab_evidence_start(request, eap_session, tls_session, evidence_path);
++	}
++	if (evidence_path && gotresult) {
++		struct timespec now;
++		struct rlab_evidence_session *evidence = t->evidence;
++		if (!gotcryptobinding || !gotintermedresult || !evidence ||
++		    clock_gettime(CLOCK_MONOTONIC, &now) ||
++		    !teap_evidence_allows_result(&evidence->policy, now.tv_sec)) {
++			talloc_free(fake);
++			return PW_CODE_ACCESS_REJECT;
++		}
++	}
++
+ 	/*
+ 	 *	Move to the provisioning stage only if we have a final result.
+ 	 */
+@@ -1955,6 +2048,8 @@
+ 	data = tls_session->clean_out.data;
+ 
+ 	t = (teap_tunnel_t *) tls_session->opaque;
++	if (t->evidence && !t->result_final)
++		return rlab_evidence_receive(request, tls_session, data, data_len);
+ 
+ 	/*
+ 	 * When the inner EAP-Request/Identity cannt be coalesed with the TLS
+--- a/src/modules/rlm_eap/types/rlm_eap_teap/eap_teap.h
++++ b/src/modules/rlm_eap/types/rlm_eap_teap/eap_teap.h
+@@ -123,6 +123,7 @@
+ 	bool		use_tunneled_reply;
+ 
+ 	bool			authenticated;
++	struct rlab_evidence_session *evidence;
+ 	int			received_version;
+ 
+ 	int			mode;
+--- a/src/modules/rlm_eap/types/rlm_eap_teap/all.mk.in
++++ b/src/modules/rlm_eap/types/rlm_eap_teap/all.mk.in
+@@ -6,7 +6,7 @@
+ endif
+ endif
+ 
+-SOURCES		:= $(TARGETNAME).c eap_teap.c eap_teap_crypto.c rlab_teap13.c
++SOURCES		:= $(TARGETNAME).c eap_teap.c eap_teap_crypto.c rlab_teap13.c evidence.c exchange.c registry.c teap_policy.c
+ 
+ SRC_INCDIRS	:= ../../ ../../libeap/
+ TGT_PREREQS	:= libfreeradius-eap.a

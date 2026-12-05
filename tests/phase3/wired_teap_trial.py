@@ -19,11 +19,13 @@ def guest_python(source):
 
 
 class WiredTeapTrial(AdmissionTrial):
+    phase4 = False
     switch_binary = "/home/lab/phase2-switch-init-01/switch_controller"
 
     def start_radius(self):
         work = self.base + "/radius"
-        prior = "/home/lab/teap13-accept-03/raddb"
+        prior = ("/home/lab/phase4-loop-01-accept/raddb" if self.phase4 else
+                 "/home/lab/teap13-accept-03/raddb")
         policy = Path(__file__).resolve().parents[2] / "config/step10/radius-admission-post-auth.conf.example"
         encoded = base64.b64encode(policy.read_bytes()).decode("ascii")
         self.cmd("radius", f"! ss -Hlun | grep -q '198.18.20.2:1812' && "
@@ -52,9 +54,12 @@ site.write_text(text)
 '''
         self.cmd("radius", f"sudo python3 -c {guest_python(setup)} {site} {encoded}")
         radius = "/home/lab/teap13-radius/install/sbin/radiusd"
-        self.launch("radius", "radius",
-                    f"env OPENSSL_CONF=/mnt/rlab-teap/openssl-policy.cnf "
-                    f"{radius} -f -l stdout -d {work}/raddb")
+        environment = "OPENSSL_CONF=/mnt/rlab-teap/openssl-policy.cnf"
+        if self.phase4:
+            radius = "/home/lab/phase4-radius-01/install/sbin/radiusd"
+            environment = ("OPENSSL_CONF=/mnt/rlab-phase4/openssl-policy.cnf "
+                           "RLAB_TEAP_EVIDENCE_SERVER=/mnt/rlab-phase4/wired.registry")
+        self.launch("radius", "radius", f"env {environment} {radius} -f -l stdout -d {work}/raddb")
 
     def start_peer(self, side):
         self.peer_generations[side] = 1
@@ -83,9 +88,13 @@ for line in text.splitlines():
                  f"sudo python3 -c {guest_python(setup)} {prior} {path} && sudo chmod 600 {path}/peer.conf")
         tree = ("/home/lab/teap13-wired-fault-a-r3" if self.mode == "binding-reject" and side == "a"
                 else "/home/lab/teap13-wired-peer-r3/wpa_supplicant-2.12")
+        environment = "OPENSSL_CONF=/mnt/step07c/openssl-policy.cnf"
+        if self.phase4:
+            tree = "/home/lab/phase4-wired-peer-01/wpa_supplicant-2.12"
+            registry = "peer-bad.registry" if self.mode == "evidence-reject" and side == "a" else "peer.registry"
+            environment += f" RLAB_TEAP_EVIDENCE_PEER=/home/lab/phase4-local-01/{registry}"
         wpa = tree + "/wpa_supplicant/wpa_supplicant"
-        self.launch(side, "peer1", "env OPENSSL_CONF=/mnt/step07c/openssl-policy.cnf "
-                    f"{wpa} -D wired -i access0 -c {path}/peer.conf")
+        self.launch(side, "peer1", f"env {environment} {wpa} -D wired -i access0 -c {path}/peer.conf")
         self.wait_path(side, path + "/control/access0")
 
     def authenticate(self, side):
@@ -105,17 +114,25 @@ for line in text.splitlines():
     def exercise(self):
         if self.mode == "allow":
             super().exercise()
+            if self.phase4:
+                self.record["evidence_accept"] = self.cmd(
+                    "radius", f"test $(grep -c 'Phase 4: Evidence accepted' {self.base}/radius.console) -eq 2")
             return
         self.exchange("initial", False)
         self.authenticate("b")
         self.status(False, "admission_a=unknown admission_b=allow")
         self.control("a", "enable_network 0")
         log = self.base + "/peer1.console"
-        self.record["binding_reject_a"] = self.cmd(
+        marker = "" if self.phase4 else f"grep -F 'RLAB test: corrupted Compound MAC' {log} && "
+        self.record["peer_reject_a"] = self.cmd(
             "a", f"for i in {{1..60}}; do grep -q 'CTRL-EVENT-EAP-FAILURE' {log} && break; "
-            f"sleep .2; done; grep -F 'RLAB test: corrupted Compound MAC' {log} && "
+            f"sleep .2; done; {marker}"
             f"grep -F 'CTRL-EVENT-EAP-FAILURE' {log} && ! grep -q 'CTRL-EVENT-EAP-SUCCESS' {log}")
-        self.exchange("bindingreject", False, self.status(False, "admission_a=unknown admission_b=allow"))
+        if self.phase4:
+            self.record["evidence_reject"] = self.cmd(
+                "radius", f"grep -F 'Phase 4: Evidence rejected' {self.base}/radius.console")
+        case = "evidencereject" if self.phase4 else "bindingreject"
+        self.exchange(case, False, self.status(False, "admission_a=unknown admission_b=allow"))
         self.record["radius_reject"] = self.cmd(
             "radius", f"sudo grep -Fx 'radius-outcome=Access-Reject nas=phase0-lan-a' {self.base}/radius/outcomes.log")
         self.record["nas_reject"] = self.cmd(
@@ -130,17 +147,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=run_path)
     parser.add_argument("label")
-    parser.add_argument("--binding-reject", action="store_true")
+    parser.add_argument("--phase4", action="store_true")
+    reject = parser.add_mutually_exclusive_group()
+    reject.add_argument("--binding-reject", action="store_true")
+    reject.add_argument("--evidence-reject", action="store_true")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9]{1,15}", args.label):
         parser.error("use a short alphanumeric label")
-    out = args.run / f"phase3-wired-{args.label}.json"
+    if (args.evidence_reject and not args.phase4) or (args.phase4 and args.binding_reject):
+        parser.error("--evidence-reject requires --phase4, which excludes --binding-reject")
+    phase = 4 if args.phase4 else 3
+    out = args.run / f"phase{phase}-wired-{args.label}.json"
     if out.exists():
         parser.error("choose a new label")
     record = {}
     try:
-        mode = "binding-reject" if args.binding_reject else "allow"
-        WiredTeapTrial(args.run, args.label, record, mode).run_trial()
+        mode = ("evidence-reject" if args.evidence_reject else
+                "binding-reject" if args.binding_reject else "allow")
+        trial = WiredTeapTrial(args.run, args.label, record, mode)
+        trial.phase4 = args.phase4
+        trial.run_trial()
     finally:
         exclusive_json(out, record)
 

@@ -1,0 +1,130 @@
+--- a/src/eap_peer/eap_teap.c
++++ b/src/eap_peer/eap_teap.c
+@@ -15,6 +15,8 @@
+ #include "eap_tls_common.h"
+ #include "eap_config.h"
+ #include "crypto/rlab_teap13.h"
++#include "crypto/teap_experimental.h"
++#include "crypto/registry.h"
+ 
+ SSL *rlab_teap_ssl(struct tls_connection *conn);
+ 
+@@ -54,6 +56,7 @@
+ 	u8 simck_emsk[EAP_TEAP_SIMCK_LEN];
+ 	int simck_idx;
+ 	bool binding_verified;
++	unsigned int evidence_round;
+ 	bool cmk_emsk_available;
+ 
+ 	struct wpabuf *pending_phase2_req;
+@@ -682,8 +685,16 @@
+ 
+ 	if (bind_len != TEAP_BINDING || data->binding_verified ||
+ 	    !data->phase2_success ||
+-	    eap_teap_validate_crypto_binding(data, cb) < 0 ||
+-	    eap_teap_get_cmk(sm, data, cmk_msk, cmk_emsk) < 0)
++	    eap_teap_validate_crypto_binding(data, cb) < 0)
++		return NULL;
++	if (data->evidence_round == 1) {
++		SSL *ssl = rlab_teap_ssl(data->ssl.conn);
++		if (teap13_chain(ssl, data->simck_msk, NULL, 0, data->simck_msk, cmk_msk) ||
++		    (data->cmk_emsk_available &&
++		     teap13_chain(ssl, data->simck_emsk, NULL, 0, data->simck_emsk, cmk_emsk)))
++			return NULL;
++		data->simck_idx++;
++	} else if (eap_teap_get_cmk(sm, data, cmk_msk, cmk_emsk) < 0)
+ 		return NULL;
+ 
+ 	/* Validate received MSK/EMSK Compound MAC */
+@@ -793,6 +804,8 @@
+ 	}
+ 
+ 	data->binding_verified = true;
++	if (data->evidence_round == 1)
++		data->evidence_round = 2;
+ 	return resp;
+ }
+ 
+@@ -851,6 +864,33 @@
+ }
+ 
+ 
++static struct wpabuf * rlab_evidence_reply(struct eap_teap_data *data,
++					  const struct wpabuf *request, const char *path)
++{
++	EvidenceRegistry registry = {0};
++	const EvidenceRegistration *entry;
++	struct wpabuf *response = NULL;
++	uint8_t session[TEAP_ID], wire[TEAP_EXPERIMENTAL_REPLY_MAX];
++	size_t length;
++	SSL *ssl = rlab_teap_ssl(data->ssl.conn);
++
++	if (data->evidence_round || !data->binding_verified ||
++	    evidence_registry_load(&registry, path, true))
++		return NULL;
++	entry = evidence_registry_local(ssl, &registry);
++	if (entry && !teap13_id(ssl, session) &&
++	    !teap_experimental_reply(data->phase2_success, data->binding_verified,
++				     wpabuf_head(request), wpabuf_len(request), entry->device,
++				     session, entry->reference, entry->verification_key, wire, &length))
++		response = wpabuf_alloc_copy(wire, length);
++	evidence_registry_clear(&registry);
++	if (response) {
++		data->evidence_round = 1;
++		data->binding_verified = false;
++	}
++	return response;
++}
++
+ static int eap_teap_process_decrypted(struct eap_sm *sm,
+ 				      struct eap_teap_data *data,
+ 				      struct eap_method_ret *ret,
+@@ -863,6 +903,19 @@
+ 	int failed = 0;
+ 	enum teap_error_codes error = 0;
+ 	int iresult_added = 0;
++
++	const char *evidence_path = getenv("RLAB_TEAP_EVIDENCE_PEER");
++	const u8 *wire = wpabuf_head(decrypted);
++	if (evidence_path && wpabuf_len(decrypted) >= TEAP_EXPERIMENTAL_HEADER &&
++	    wire[0] == 0x80 && wire[1] == 9 && wire[8] == 255) {
++		resp = rlab_evidence_reply(data, decrypted, evidence_path);
++		if (!resp) {
++			ret->methodState = METHOD_DONE;
++			ret->decision = DECISION_FAIL;
++			resp = eap_teap_tlv_result(TEAP_STATUS_FAILURE, 0);
++		}
++		goto send_resp;
++	}
+ 
+ 	if (eap_teap_parse_decrypted(decrypted, &tlv, &resp) < 0) {
+ 		/* Parsing failed - no response available */
+@@ -1001,7 +1054,8 @@
+ 
+ done:
+ 	if (tlv.result == TEAP_STATUS_SUCCESS &&
+-	    (!data->binding_verified || !data->phase2_success))
++	    (!data->binding_verified || !data->phase2_success ||
++	     (evidence_path && data->evidence_round != 2)))
+ 		failed = 1;
+ 	if (failed) {
+ 		data->success = 0;
+@@ -1501,6 +1555,7 @@
+ 	data->simck_idx = 0;
+ 	data->success = 0;
+ 	data->binding_verified = false;
++	data->evidence_round = 0;
+ 	return priv;
+ }
+ #endif
+--- a/wpa_supplicant/Makefile
++++ b/wpa_supplicant/Makefile
+@@ -802,7 +802,7 @@
+ ifdef CONFIG_EAP_TEAP
+ # EAP-TEAP
+ SRC_EAP_TEAP = ../src/eap_peer/eap_teap.c
+-SRC_EAP_TEAP += ../src/eap_common/eap_teap_common.c ../src/crypto/rlab_teap13.c
++SRC_EAP_TEAP += ../src/eap_common/eap_teap_common.c ../src/crypto/rlab_teap13.c ../src/crypto/evidence.c ../src/crypto/exchange.c ../src/crypto/registry.c ../src/crypto/teap_policy.c
+ ifeq ($(CONFIG_EAP_TEAP), dyn)
+ CFLAGS += -DEAP_TEAP_DYNAMIC
+ EAPDYN += eap_teap.so

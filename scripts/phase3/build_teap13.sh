@@ -14,6 +14,7 @@ case "$role" in
         digest=08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6
         patch_name=wpa-2.12-teap13.patch
         target=src/crypto
+        evidence_patch=wpa-2.12-evidence.patch
         if [[ $role == peer-prepared ]]; then
             prepared=1
             digest=${5:?SHA-256 of the prepared peer archive required}
@@ -26,6 +27,7 @@ case "$role" in
         digest=6cc6be535ca33ad13080b7d4114b75f810a946f11ae0788f54557a271066b114
         patch_name=freeradius-3.2.11-teap13.patch
         target=src/modules/rlm_eap/types/rlm_eap_teap
+        evidence_patch=freeradius-3.2.11-evidence.patch
         ;;
     *) exit 2 ;;
 esac
@@ -39,6 +41,13 @@ if [[ $prepared == 0 ]]; then
         for name in ocsp-staple protected-success; do
             patch --batch --forward --fuzz=0 -p1 < "$repo/scripts/step07c/freeradius-3.2.11-$name.patch"
         done
+    fi
+    if [[ ${RLAB_TEAP_PHASE4_BUILD:-0} == 1 ]]; then
+        patch --batch --forward --fuzz=0 -p1 < "$repo/patches/phase4/$evidence_patch"
+        for name in evidence exchange registry teap_policy; do
+            cp "$repo/src/attestation/$name.c" "$repo/src/attestation/$name.h" "$target/"
+        done
+        cp "$repo/src/attestation/teap_experimental.h" "$target/"
     fi
     cp "$repo/src/teap/tls13.h" "$target/rlab_teap13.h"
     sed 's/"tls13.h"/"rlab_teap13.h"/' "$repo/src/teap/tls13.c" > "$target/rlab_teap13.c"

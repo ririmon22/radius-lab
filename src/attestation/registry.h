@@ -16,4 +16,14 @@ typedef struct {
 const EvidenceRegistration *evidence_registry_select(
     SSL *server, const EvidenceRegistration *entries, size_t count);
 
+enum { EVIDENCE_REGISTRY_MAX = 32 };
+typedef struct {
+    EvidenceRegistration entries[EVIDENCE_REGISTRY_MAX];
+    size_t count;
+} EvidenceRegistry;
+
+int evidence_registry_load(EvidenceRegistry *registry, const char *path, bool signing);
+void evidence_registry_clear(EvidenceRegistry *registry);
+const EvidenceRegistration *evidence_registry_local(SSL *tls, const EvidenceRegistry *registry);
+
 #endif

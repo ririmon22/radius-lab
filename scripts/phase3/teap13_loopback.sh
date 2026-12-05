@@ -7,7 +7,7 @@ prefix=$(realpath "${2:?TEAP FreeRADIUS installation prefix required}")
 peer=$(realpath "${3:?TEAP eapol_test binary required}")
 work=$(realpath -m "${4:?new private trial directory required}")
 expected=${5:-accept}
-case "$expected" in accept|binding-reject) ;; *) exit 2 ;; esac
+case "$expected" in accept|binding-reject|evidence-reject) ;; *) exit 2 ;; esac
 export OPENSSL_CONF="$media/openssl-policy.cnf"
 mkdir -m 700 "$work"
 cp -a "$prefix/etc/raddb" "$work/raddb"
@@ -143,6 +143,15 @@ case "$expected" in
         grep -qx 'SUCCESS' "$work/peer-summary.log"
         grep -qx 'MPPE keys OK: 1  mismatch: 0' "$work/peer-summary.log"
         grep -q '^RADIUS message: code=2 (Access-Accept)' "$work/peer-summary.log"
+        ;;
+    evidence-reject)
+        test "${trial_status[0]}" -ne 0
+        grep -q 'Phase 4: Evidence rejected' "$work/server.log"
+        grep -q '^RADIUS message: code=3 (Access-Reject)' "$work/peer-summary.log"
+        grep -qx 'FAILURE' "$work/peer-summary.log"
+        if grep -Eq '^SUCCESS$|^RADIUS message: code=2|CTRL-EVENT-EAP-SUCCESS' "$work/peer-summary.log"; then
+            exit 1
+        fi
         ;;
     binding-reject)
         test "${trial_status[0]}" -ne 0
