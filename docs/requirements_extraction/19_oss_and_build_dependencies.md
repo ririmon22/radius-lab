@@ -75,3 +75,5 @@ Phase 3の限定改修はwpa_supplicant 2.12のWired、OpenSSL、EAP-TLS及びEA
 Phase 4の隔離用EAP Type 255のフレーミングと評価判定は既存OpenSSLのAPIを再利用し、OSS版・依存は変えていない。専用OSSバイナリへの接続とゲストでの再ビルドは未実施。
 
 Phase 4の登録選択は既存OpenSSLのTLS検証結果と `X509_digest()` を使用する。無鍵内側方式の導出は既存Exporterを利用し、新規ライブラリ依存はない。
+
+Phase 4はwpa_supplicant 2.12、FreeRADIUS 3.2.11と専用OpenSSL 3.5.10を維持し、Phase 4用パッチを追加した。Phase 5共通部は既存OpenSSLの乱数と消去APIを利用する。新規ライブラリ依存はない。
