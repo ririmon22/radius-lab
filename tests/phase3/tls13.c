@@ -1,5 +1,6 @@
 #include "tls13.h"
 #include "teap_experimental.h"
+#include "registry.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -70,6 +71,20 @@ static void mock_evidence_tunnel(SSL *client, SSL *server, const uint8_t ids[2][
                                1, 10, challenge_record) == -1);
     assert(!teap_evidence_allows_result(&missing_binding, 2));
 
+    EvidenceRegistration entries[2] = {{.verification_key = public_key}};
+    unsigned int fingerprint_length;
+    assert(X509_digest(SSL_get_certificate(client), EVP_sha256(),
+                       entries[0].certificate_sha256, &fingerprint_length));
+    assert(fingerprint_length == EVIDENCE_DIGEST);
+    memcpy(entries[0].device, device, sizeof(device));
+    memcpy(entries[0].reference, reference, sizeof(reference));
+    assert(!evidence_registry_select(client, entries, 1));
+    assert(!evidence_registry_select(server, entries + 1, 1));
+    entries[1] = entries[0];
+    assert(!evidence_registry_select(server, entries, 2));
+    const EvidenceRegistration *registration = evidence_registry_select(server, entries, 1);
+    assert(registration == &entries[0]);
+
     for (unsigned reject = 0; reject <= 1; ++reject) {
         TeapEvidencePolicy policy = {0};
         size_t length, written;
@@ -100,7 +115,7 @@ static void mock_evidence_tunnel(SSL *client, SSL *server, const uint8_t ids[2][
         uint8_t req[TEAP_EXPERIMENTAL_REQUEST], resp[TEAP_EXPERIMENTAL_REPLY_MAX];
         uint8_t wire[TEAP_EXPERIMENTAL_REQUEST];
         size_t length, written;
-        assert(!teap_experimental_begin(&policy, 71, true, true, device, ids[1], 1, 10, req));
+        assert(!teap_experimental_begin(&policy, 71, true, true, registration->device, ids[1], 1, 10, req));
         assert(!teap_evidence_allows_result(&policy, 2));
         assert(SSL_write_ex(server, req, sizeof(req), &written) && written == sizeof(req));
         assert(SSL_read_ex(client, wire, sizeof(wire), &length));
@@ -114,10 +129,10 @@ static void mock_evidence_tunnel(SSL *client, SSL *server, const uint8_t ids[2][
         assert(SSL_read_ex(server, wire, sizeof(wire), &length));
         TeapEvidencePolicy mismatched = policy;
         wire[5] ^= 1;
-        assert(teap_experimental_verify(&mismatched, wire, length, reference, public_key, 2) == -1);
+        assert(teap_experimental_verify(&mismatched, wire, length, registration->reference, registration->verification_key, 2) == -1);
         assert(!teap_evidence_allows_result(&mismatched, 2));
         wire[5] ^= 1;
-        assert(teap_experimental_verify(&policy, wire, length, reference, public_key, 2) ==
+        assert(teap_experimental_verify(&policy, wire, length, registration->reference, registration->verification_key, 2) ==
                (reject ? -1 : 0));
         assert(teap_evidence_allows_result(&policy, 2) == !reject);
     }
@@ -179,6 +194,17 @@ int main(int argc, char **argv)
     assert(teap13_verify(server, cmk[1], binding, outer_a, sizeof(outer_a), different_b, sizeof(different_b), mac) == -1);
     mac[0] ^= 1;
     assert(teap13_verify(server, cmk[1], binding, outer_a, sizeof(outer_a), outer_b, sizeof(outer_b), mac) == -1);
+
+    /* Keyless second inner round: extend the existing history using zero IMSK. */
+    uint8_t zero_context[TEAP_SEED + 32] = {0};
+    memcpy(zero_context, seed[0], TEAP_SEED);
+    reference_export(client, "EXPORTER: Inner Methods Compound Keys", zero_context,
+                     sizeof(zero_context), expected, sizeof(expected));
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(!teap13_chain(ends[i], seed[i], NULL, 0, seed[i], cmk[i]));
+        assert(!memcmp(seed[i], expected, TEAP_SEED));
+        assert(!memcmp(cmk[i], expected + TEAP_SEED, TEAP_CMK));
+    }
 
     mock_evidence_tunnel(client, server, id);
 

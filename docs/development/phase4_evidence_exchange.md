@@ -32,3 +32,11 @@ BIOペアを使った相互認証済みOpenSSL TLS 1.3で、両側が別々に�
 実験フレームはTEAP必須EAP-Payload TLV、EAP Request／Response、Type 255、4 octetの実験識別子、既存の版付きEvidenceレコードで構成する。TLV長とEAP長、識別子、種別を照合する。既存PENの経路とは同じ評価状態と期限判定を再利用するが、応答の搬送方式を途中で変更すれば拒否する。OpenSSL相互TLS上で正常測定値の合格、正しく署名された不一致測定値の拒否、EAP長不正とIdentifier不一致の拒否を確認した。
 
 固定版での次の接続箇所はFreeRADIUS 3.2.11の `eap_teap_process_tlvs()` のIntermediate-Result・Crypto-Binding応答検証後と、wpa_supplicant 2.12の `eap_teap_process_phase2()` におけるEAP-Payload処理。先に既存内側方式のIntermediate-Resultと結合を完了し、実験交換に移る。追加内側方式として扱う場合の無鍵ポリシー、鍵履歴と追加のIntermediate-Result／Crypto-Bindingの接続が残る。応答再送にはSupplicantの外側EAPキャッシュの `lastRespData` を使用し、上位でChallengeを再発行しない。RADIUS側の再送と新規パケットの識別、登録証明書と公開鍵・Reference Valueの対応、両OSSでの最終Resultゲートは実装・実測が残る。4VMの評価経路とPhase 5は未実施。
+
+## 証明書による登録情報の選択と第2ラウンド
+
+`evidence_registry_select()` は、相互認証を要求して完了した非再開のサーバー側TLS 1.3接続から、端末証明書のSHA-256指紋を取得する。完全一致する登録が一件だけあり検証鍵を持つ場合に、登録済み端末ID・検証鍵・Reference Valueを返す。Challengeに含める端末IDはこの結果から選ぶ。受信したEvidenceに含まれる識別情報を登録検索に使わない。元の接続と登録配列は呼出側がセッション中保持する。OpenSSL相互TLS試験で登録一致、未登録、重複登録、クライアント側接続の拒否を確認し、選択した登録情報で実験用Evidenceを検証した。OSS用の登録設定読込みは未実装。
+
+Type 255を無鍵の第2内側方式として扱う場合、第1ラウンドの内側EAP-TLSとIntermediate-Result／Crypto-Bindingを完了してから開始する。評価成功後、各鍵履歴を直前のS-IMCKと全ゼロ32 octetのIMSKで一度進め、新しいCMKで第2ラウンドのIntermediate-Result／Crypto-Bindingを検証する。成功した第2ラウンドのS-IMCKから最終鍵を導出し、保護されたResultと最終EAP成功へ進む。既存 `teap13_chain(..., NULL, 0, ...)` の出力が、両端でゼロIMSKを使った対照Exporterと一致することをOpenSSLで確認した。 [RFC 9930 §§3.6.2、6.2.1、6.2.2、6.4](https://www.rfc-editor.org/rfc/rfc9930.html) · [RFC 9427 §2.2](https://www.rfc-editor.org/rfc/rfc9427.html#section-2.2)
+
+固定版の統合差分は残っている。Supplicantの `eap_teap_process_crypto_binding()` は現行パッチの `binding_verified` が真なら次の結合を拒否する。FreeRADIUSの `eap_teap_derive_imck()` は64 octetの内側MSKを要求し、`eap_teap_process_tlvs()` は `result_final` と受信Resultを既存の完了遷移に使用する。第1・第2ラウンドを明示的に管理し、受信順序と再送を区別する接続が必要。今回は両OSSの統合ビルド・実TEAP・4VMを開始しておらず、その段階の実行時エラーは取得していない。ローカル試験の初回ビルドは登録配列の初期化が `-Werror=missing-braces` で失敗し、暗黙ゼロ初期化に修正して再試験は終了0。

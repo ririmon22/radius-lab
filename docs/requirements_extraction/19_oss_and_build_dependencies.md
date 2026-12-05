@@ -73,3 +73,5 @@ Phase 3の限定改修はwpa_supplicant 2.12のWired、OpenSSL、EAP-TLS及びEA
 2026-12-05のPhase 3再試験は採用OSS・ビルドを変更せず、試験CAでOCSP応答とCRLを更新して実施した。Phase 4のTEAP用フレーミングと評価判定は既存のOpenSSL接続とEVPを使用し、新規依存はない。
 
 Phase 4の隔離用EAP Type 255のフレーミングと評価判定は既存OpenSSLのAPIを再利用し、OSS版・依存は変えていない。専用OSSバイナリへの接続とゲストでの再ビルドは未実施。
+
+Phase 4の登録選択は既存OpenSSLのTLS検証結果と `X509_digest()` を使用する。無鍵内側方式の導出は既存Exporterを利用し、新規ライブラリ依存はない。
