@@ -1,6 +1,9 @@
 #include "tls13.h"
 #include "teap_experimental.h"
 #include "registry.h"
+#include "cak_peer.h"
+#include "generation.h"
+#include "rendezvous.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -140,9 +143,81 @@ static void mock_evidence_tunnel(SSL *client, SSL *server, const uint8_t ids[2][
     EVP_PKEY_free(signer);
 }
 
+static void paired_delivery(SSL *clients[2], SSL *servers[2], const char *journal, char *const peer_journals[2])
+{
+    PairRendezvous wait = {.pair = {5}};
+    uint8_t sessions[2][EVIDENCE_SESSION], peer_sessions[2][EVIDENCE_SESSION];
+    CakMaterial material[2];
+    CakPeerPending pending[2] = {0};
+    uint8_t offer[CAK_OFFER_WIRE], received[CAK_OFFER_WIRE], ack[CAK_ACK_WIRE];
+    uint64_t generation;
+    uint32_t ttl;
+    size_t length, written;
+
+    for (unsigned side = 0; side < 2; ++side) {
+        assert(!teap13_id(servers[side], sessions[side]));
+        assert(!teap13_id(clients[side], peer_sessions[side]));
+    }
+    assert(memcmp(sessions[0], sessions[1], EVIDENCE_SESSION));
+    assert(!pair_rendezvous_join(&wait, journal, 0, sessions[0], 1, 10));
+    assert(pair_rendezvous_progress(&wait, 2) == PAIR_WAITING);
+    assert(!pair_rendezvous_join(&wait, journal, 1, sessions[1], 2, 12));
+    assert(pair_rendezvous_progress(&wait, 2) == PAIR_OFFERING);
+    assert(!pair_rendezvous_join(&wait, journal, 0, sessions[0], 2, 100));
+    assert(wait.delivery.receipt.generation == 1 && wait.delivery.receipt.expires == 10);
+    for (unsigned side = 0; side < 2; ++side) {
+        assert(!cak_wire_offer(&wait.delivery, side, sessions[side], 2, offer));
+        assert(SSL_write_ex(servers[side], offer, sizeof(offer), &written) && written == sizeof(offer));
+        assert(SSL_read_ex(clients[side], received, sizeof(received), &length));
+        assert(cak_wire_accept(received, length, wait.pair, peer_sessions[1 - side], 0, 8,
+                               &material[side], &generation, &ttl, ack) == -1);
+        assert(cak_wire_accept(received, length, wait.pair, peer_sessions[side], 1, 8,
+                               &material[side], &generation, &ttl, ack) == -1);
+        assert(!cak_wire_accept(received, length, wait.pair, peer_sessions[side], 0, 8,
+                                &material[side], &generation, &ttl, ack));
+        assert(generation == 1 && ttl == 8);
+        assert(!cak_peer_receive(&pending[side], peer_journals[side], received, length,
+                                  wait.pair, peer_sessions[side], 8, 2, 3));
+        assert(pending[side].expires == 10 && pending[side].generation == 1);
+        assert(!memcmp(ack, pending[side].ack, sizeof(ack)));
+        CakPeerPending restarted_peer = {0};
+        assert(cak_peer_receive(&restarted_peer, peer_journals[side], received, length,
+                                 wait.pair, peer_sessions[side], 8, 2, 3) == -1);
+        assert(SSL_write_ex(clients[side], ack, sizeof(ack), &written) && written == sizeof(ack));
+        assert(SSL_read_ex(servers[side], received, sizeof(received), &length));
+        assert(!cak_wire_ack(&wait.delivery, side, received, length, 3));
+        assert(pair_rendezvous_progress(&wait, 3) == (side ? PAIR_RECEIVED : PAIR_OFFERING));
+    }
+    assert(!memcmp(&material[0], &material[1], sizeof(material[0])));
+    assert(pair_rendezvous_progress(&wait, 10) == PAIR_WAITING);
+    assert(!memcmp(&wait.delivery.material, &(CakMaterial){0}, sizeof(CakMaterial)));
+    for (unsigned side = 0; side < 2; ++side) {
+        assert(!cak_peer_live(&pending[side], 10));
+        assert(!memcmp(&pending[side].material, &(CakMaterial){0}, sizeof(CakMaterial)));
+        cak_material_clear(&material[side]);
+    }
+    OPENSSL_cleanse(offer, sizeof(offer));
+    OPENSSL_cleanse(received, sizeof(received));
+
+    PairRendezvous restarted = {.pair = {5}};
+    assert(!pair_rendezvous_join(&restarted, journal, 0, sessions[0], 11, 14));
+    assert(!pair_rendezvous_join(&restarted, journal, 1, sessions[1], 11, 14));
+    assert(restarted.delivery.receipt.generation == 2);
+    assert(!cak_wire_offer(&restarted.delivery, 0, sessions[0], 12, offer));
+    assert(!cak_delivery_ack(&restarted.delivery, 0, restarted.pair, sessions[0], 2, 12));
+    assert(pair_rendezvous_progress(&restarted, 12) == PAIR_OFFERING);
+    assert(pair_rendezvous_progress(&restarted, 14) == PAIR_WAITING);
+    assert(!memcmp(&restarted.delivery.material, &(CakMaterial){0}, sizeof(CakMaterial)));
+    OPENSSL_cleanse(offer, sizeof(offer));
+
+    FILE *corrupt = fopen(journal, "a");
+    assert(corrupt && fputc('3', corrupt) != EOF && !fclose(corrupt));
+    assert(generation_reserve(journal, &generation) == -1);
+}
+
 int main(int argc, char **argv)
 {
-    assert(argc == 4);
+    assert(argc == 7);
     SSL_CTX *client_ctx = context(0), *server_ctx = context(1);
     SSL_CTX *contexts[] = {client_ctx, server_ctx};
     for (unsigned i = 0; i < 2; ++i) {
@@ -207,6 +282,13 @@ int main(int argc, char **argv)
     }
 
     mock_evidence_tunnel(client, server, id);
+
+    SSL *clients[] = {client, SSL_new(client_ctx)}, *servers[] = {server, SSL_new(server_ctx)};
+    assert(clients[1] && servers[1]);
+    handshake(clients[1], servers[1]);
+    paired_delivery(clients, servers, argv[4], argv + 5);
+    SSL_free(clients[1]);
+    SSL_free(servers[1]);
 
     // Independent HMAC-SHA256 vector over the zeroed binding and ordered outer TLVs.
     for (unsigned i = 0; i < TEAP_CMK; ++i) cmk[0][i] = i;
