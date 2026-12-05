@@ -67,3 +67,5 @@ Phase 4の証明書指紋による登録選択と、無鍵の第2ラウンドの
 Phase 4の固定版OSS統合は、隔離TEAP正常・不一致、4VM正常 `phase4good01`、片側不一致 `phase4bad01` まで合格。Phase 5は共通CAK／CKNとペア受領状態の単体確認まで進んだ。再開地点は別々のTEAPセッションからペア・世代を確定し、鍵素材を配送してMKAと転送条件へ接続するところ。 [実測・再開地点](phase4_evidence_exchange.md)
 
 Phase 5の待ち合わせ、世代台帳、鍵とACKのフレーミング、端末側保留を独立した2本のOpenSSL相互TLSで確認した。再開地点は、固定版両OSSの保護された最終Resultを保留して、実TEAPのポーリングと配送・ACKを接続するところ。その後にKaYとSwitchの動的ゲートを実装する。[Phase 5の実装・残件](phase5_delivery.md)
+
+Phase 5の固定版パッチをビルドし、隔離実TEAPで両端ACK後の成功と片側世代拒否を確認した。次の再開地点は、外側EAP成功から権限限定IPC・KaYへ鍵素材を渡し、認可世代とSAをSwitchへ伝えるところ。Phase 5の4VM通信は未試験。 [実測と残件](phase5_delivery.md)

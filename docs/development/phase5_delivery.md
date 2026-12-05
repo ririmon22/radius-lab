@@ -19,3 +19,19 @@
 ## Phase 6の準備
 
 BSH-G08MB実機とファームウェア版を確定し、MACsec対応のLinux端末2台、RADIUSホストまたは専用VMへの独立経路、管理用端末、ミラーポートまたはパッシブTAP、試験用ケーブルを使用する。両アクセス側とS–R側で802.1X、MKA、MACsecを時系列で取得し、Phase 5の正常・片側未受領の試験に対応付ける。製品資料にEAPOL透過と802.1Xがあるが、同一認証ポート上での透過と動的開閉は実機で未確認。 [I-O DATA仕様](https://www.iodata.jp/product/lan/switch/bsh-gmb/spec.htm) · [製品マニュアル](https://www.iodata.jp/lib/manual/bsh-gxxm/index.html)
+
+## 固定版両OSSの実TEAP配送
+
+`RLAB_TEAP_PHASE5_BUILD=1` で既存のPhase 3・4パッチに加え `patches/phase5` を適用する。今回の実験プロファイルは一つのペアのみ。FreeRADIUSはPhase 4の登録ファイルの二行をA/Bに対応させ、第1行の端末IDをペアIDとする。待ち合わせ開始後は両証明書の指紋を固定する。サーバーで `RLAB_TEAP_EVIDENCE_SERVER` と `RLAB_TEAP_PHASE5_JOURNAL`、端末で `RLAB_TEAP_EVIDENCE_PEER`、`RLAB_TEAP_PHASE5_PEER_JOURNAL`、`RLAB_TEAP_PHASE5_PAIR` を設定する。後者のペアIDは32桁の16進数。台帳は各実行ユーザーが所有する権限600の別ファイルを使用する。複数ペアは本プロファイルの範囲外。
+
+FreeRADIUSは第2のCrypto-Binding成立後、保護された最終Resultを保留する。独立したEAP IdentifierでWAIT/POLL、OFFER/ACKを往復させる。台帳の予約を専用pthreadに任せ、RADIUSの要求処理は結果を待たずWAITを返す。取消し後にワーカーが完了してもその結果を配送に使わない。SupplicantはWAITの応答を200 msのeloopタイマーで遅延し、同一の要求を再処理する際は暗号化済み応答を返す。受領側は世代を台帳に保存した後だけACKを生成する。両端ACKと有効期限を再確認してからFreeRADIUSが最終Resultを送る。端末は保留素材を期限タイマーで消去する。暗号化前の鍵配送データをTEAPの通常ログへ出さない。
+
+| 試行 | 実測 |
+|---|---|
+| 専用ゲスト初回 | 固定版両OSSのビルド完了。双方がAccess-Rejectとなり、サーバー台帳への追記は0件。台帳がUID 1000で、名前空間内の実行ユーザーと一致しなかった。実行ユーザー自身が台帳を作るよう変更した。 |
+| `phase5-loop-02-accept` | 合格。専用ゲストのネットワーク名前空間でA/Bを同時実行し、Evidence合格2件、サーバー採番1件、A/Bとも受領台帳に1件追記、両端Access-Accept・最終EAP-Success・MPPE鍵照合成功。 |
+| `phase5-loop-02-phase5-unreceived` | 合格。Bの台帳下限を試験用に配送世代より大きく設定。Aの台帳には受領が記録されたが、BのACK条件は成立せず、双方Access-Reject・最終EAP-Failure。これは片側の世代拒否による未受領。無応答で待機期限まで残るネットワーク異常は未試験。 |
+
+2回目は端末保留期限タイマーと証明書ペア固定を含む差分で専用ゲストの両OSSを再ビルドした。計測結果はローカルの `phase5-check-04.json`、台帳件数とバイナリのハッシュは `phase5-loop-counts.json`。RADIUSの元の読取専用ISOを復元し、試験用 `radiusd` と `eapol_test` が停止していることを確認した。
+
+残件は、最終の外側EAP-Successを受けた端末だけが素材を権限限定IPCで渡す経路、KaYの登録・参加・削除、期限切れ・監視断に対するサーバー側の周期回収、Switchの認可世代と各方向SAの照合である。今回の実TEAP試験ではKaYを起動しておらず、4VMの一般通信遮断・MACsec・S–R分離は測定していない。
