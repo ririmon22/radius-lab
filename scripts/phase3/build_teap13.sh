@@ -59,6 +59,9 @@ if [[ $prepared == 0 ]]; then
         if [[ $role == peer ]]; then
             patch --batch --forward --fuzz=0 -p1 < "$repo/patches/phase5/wpa-2.12-cak-ipc.patch"
             cp "$repo/src/attestation/cak_ipc."{c,h} "$target/"
+        else
+            patch --batch --forward --fuzz=0 -p1 < "$repo/patches/phase5/freeradius-3.2.11-recheck.patch"
+            cp "$repo/src/radius/recheck."{c,h} "$target/"
         fi
     fi
     cp "$repo/src/teap/tls13.h" "$target/rlab_teap13.h"

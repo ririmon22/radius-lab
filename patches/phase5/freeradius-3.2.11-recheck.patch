@@ -1,0 +1,99 @@
+--- a/src/modules/rlm_eap/types/rlm_eap_teap/eap_teap.c
++++ b/src/modules/rlm_eap/types/rlm_eap_teap/eap_teap.c
+@@ -21,6 +21,7 @@
+ #include "teap_experimental.h"
+ #include "registry.h"
+ #include "pair_exchange.h"
++#include "recheck.h"
+ #include <pthread.h>
+ #include <time.h>
+ #include "eap_teap_crypto.h"
+@@ -1771,7 +1772,18 @@
+ static PairWorker rlab_pair;
+ static pthread_mutex_t rlab_pair_lock = PTHREAD_MUTEX_INITIALIZER;
+ 
++/* These records cover this TLS tunnel only. Connection generations and
++ * externally applied permissions must be owned by the admission controller. */
++static const struct recheck_timing rlab_auth_timing = { 10000, 5000, 40000 };
++static const struct recheck_timing rlab_evidence_timing = { 15000, 15000, 50000 };
++
++static uint64_t rlab_monotonic_ms(const struct timespec *now)
++{
++	return (uint64_t)now->tv_sec * 1000 + now->tv_nsec / 1000000;
++}
++
+ struct rlab_evidence_session {
++	struct recheck_endpoint results;
+ 	EvidenceRegistry registry;
+ 	const EvidenceRegistration *entry;
+ 	TeapEvidencePolicy policy;
+@@ -1810,6 +1822,16 @@
+ 				    t->authenticated, true, evidence->entry->device,
+ 				    session, now.tv_sec, now.tv_sec + 15, wire))
+ 		goto reject;
++	const uint8_t *credential = evidence->entry->certificate_sha256;
++	uint64_t observed = rlab_monotonic_ms(&now);
++	if (!recheck_bind(&evidence->results, 1, credential) ||
++	    !recheck_begin(&evidence->results, RECHECK_AUTH, &rlab_auth_timing, 1, observed) ||
++	    !recheck_publish(&evidence->results, RECHECK_AUTH, &rlab_auth_timing,
++			     1, credential, 1, RECHECK_PASS, 0, observed) ||
++	    !recheck_begin(&evidence->results, RECHECK_EVIDENCE,
++			   &rlab_evidence_timing, 1, observed))
++		goto reject;
++	RINFO("Phase 5: tunnel authentication prerequisite accepted");
+ 	t->evidence = evidence;
+ 	eap_teap_tlv_append(request, tls_session, EAP_TEAP_TLV_EAP_PAYLOAD, true,
+ 			    sizeof(wire) - 4, wire + 4);
+@@ -1827,9 +1849,18 @@
+ 	struct rlab_evidence_session *evidence = t->evidence;
+ 	struct timespec now;
+ 
+-	if (clock_gettime(CLOCK_MONOTONIC, &now) ||
+-	    teap_experimental_verify(&evidence->policy, data, length, evidence->entry->reference,
+-				     evidence->entry->verification_key, now.tv_sec) ||
++	if (clock_gettime(CLOCK_MONOTONIC, &now))
++		return PW_CODE_ACCESS_REJECT;
++	bool verified = !teap_experimental_verify(&evidence->policy, data, length,
++						 evidence->entry->reference,
++						 evidence->entry->verification_key, now.tv_sec);
++	if (clock_gettime(CLOCK_MONOTONIC, &now))
++		return PW_CODE_ACCESS_REJECT;
++	uint64_t observed = rlab_monotonic_ms(&now);
++	if (!recheck_publish(&evidence->results, RECHECK_EVIDENCE, &rlab_evidence_timing,
++			     1, evidence->entry->certificate_sha256, 1,
++			     verified ? RECHECK_PASS : RECHECK_FAIL, verified ? 0 : 1, observed) ||
++	    !verified ||
+ 	    teap13_chain(tls_session->ssl, t->imck_msk.simck, NULL, 0,
+ 			 t->imck_msk.simck, t->imck_msk.cmk) ||
+ 	    (t->imck_emsk_available &&
+@@ -1865,6 +1896,8 @@
+ 
+ 	if (!journal || clock_gettime(CLOCK_MONOTONIC, &now) ||
+ 	    evidence->registry.count != 2 ||
++	    !recheck_current(&evidence->results, RECHECK_AUTH, rlab_monotonic_ms(&now)) ||
++	    !recheck_current(&evidence->results, RECHECK_EVIDENCE, rlab_monotonic_ms(&now)) ||
+ 	    !teap_evidence_allows_result(&evidence->policy, now.tv_sec))
+ 		return PW_CODE_ACCESS_REJECT;
+ 
+@@ -2044,7 +2077,9 @@
+ 		struct timespec now;
+ 		PairProgress progress;
+ 		bool ready = false;
+-		if (!clock_gettime(CLOCK_MONOTONIC, &now)) {
++		if (!clock_gettime(CLOCK_MONOTONIC, &now) &&
++		    recheck_current(&ev->results, RECHECK_AUTH, rlab_monotonic_ms(&now)) &&
++		    recheck_current(&ev->results, RECHECK_EVIDENCE, rlab_monotonic_ms(&now))) {
+ 			pthread_mutex_lock(&rlab_pair_lock);
+ 			if (!pair_worker_poll(&rlab_pair, now.tv_sec, &progress) &&
+ 			    progress == PAIR_RECEIVED &&
+--- a/src/modules/rlm_eap/types/rlm_eap_teap/all.mk.in
++++ b/src/modules/rlm_eap/types/rlm_eap_teap/all.mk.in
+@@ -6,7 +6,7 @@
+ endif
+ endif
+ 
+-SOURCES		:= $(TARGETNAME).c eap_teap.c eap_teap_crypto.c rlab_teap13.c evidence.c exchange.c registry.c teap_policy.c pair.c cak.c generation.c rendezvous.c cak_wire.c cak_frame.c pair_worker.c pair_exchange.c
++SOURCES		:= $(TARGETNAME).c eap_teap.c eap_teap_crypto.c rlab_teap13.c evidence.c exchange.c registry.c teap_policy.c pair.c cak.c generation.c rendezvous.c cak_wire.c cak_frame.c pair_worker.c pair_exchange.c recheck.c
+ 
+ SRC_INCDIRS	:= ../../ ../../libeap/
+ TGT_PREREQS	:= libfreeradius-eap.a
