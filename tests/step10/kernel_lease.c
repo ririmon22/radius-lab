@@ -3,9 +3,10 @@
 #include <assert.h>
 #include <net/if.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
-int main(void)
+int main(int argc, char **argv)
 {
     Port ports[] = {{.ifindex = 0, .mac = {2,0,0,0,0,1}},
                     {.ifindex = 0, .mac = {2,0,0,0,0,2}}};
@@ -18,11 +19,30 @@ int main(void)
     assert(link_verified(ports[0].ifindex, bridge) == 0);
     assert(link_verified(ports[1].ifindex, bridge) == 0);
     links_close(&links);
+    bool protected = argc == 2 && !strcmp(argv[1], "--protected");
+    assert(argc == 1 || protected);
     Datapath dp = {0};
     uint64_t current;
-    assert(dp_open(&dp, ports, false) == 0);
+    assert(dp_open(&dp, ports, protected) == 0);
     DatapathStats stats;
     assert(dp_stats(&dp, ports, &stats) == 0);
+    if (protected) {
+        uint64_t stages[2];
+        assert(stats.chains == 4 && stats.rules == 8);
+        assert(dp_read_staged(&dp, stages) == 0 && !stages[0] && !stages[1]);
+        assert(dp_apply_staged(&dp, 0, 3000) != 0);
+        assert(dp_apply_staged(&dp, 3000, 0) == 0);
+        assert(dp_read_staged(&dp, stages) == 0 && stages[0] && !stages[1]);
+        assert(dp_apply_staged(&dp, 3000, 2000) == 0);
+        assert(dp_read_staged(&dp, stages) == 0 && stages[0] && stages[1]);
+        assert(dp_apply_staged(&dp, 3000, 0) == 0);
+        assert(dp_read_staged(&dp, stages) == 0 && stages[0] && !stages[1]);
+        assert(dp_apply_staged(&dp, 0, 0) == 0);
+        assert(dp_read_staged(&dp, stages) == 0 && !stages[0] && !stages[1]);
+        dp_close(&dp);
+        puts("protected staged lease: empty, MKA, MACsec, downgrade and revoke ACK/readback");
+        return 0;
+    }
     assert(stats.chains == 3 && stats.rules == 8);
     assert(dp_read(&dp, &current) == 0 && !current);
     assert(dp_apply(&dp, 3000) == 0);

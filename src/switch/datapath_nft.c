@@ -17,7 +17,7 @@
 
 #define TABLE "rlab10"
 #define SET "permission"
-static const uint32_t key = 1;
+enum { KEY_MKA_OR_PLAIN = 1, KEY_MACSEC = 2 };
 
 typedef struct {
     struct mnl_nlmsg_batch *batch;
@@ -176,9 +176,9 @@ done:
     return result;
 }
 
-static int verdict(struct nftnl_rule *r, bool leased)
+static int verdict(struct nftnl_rule *r, uint32_t key)
 {
-    if (leased) {
+    if (key) {
         struct nftnl_expr *e = expression(r, "immediate");
         if (!e) return -1;
         nftnl_expr_set_u32(e, NFTNL_EXPR_IMM_DREG, NFT_REG_1);
@@ -214,7 +214,7 @@ static int rule(Transaction *tx, const Port *from, const Port *to, uint16_t prot
         payload(r, 2 * ETH_ALEN, &eth, sizeof(eth)) ||
         (mka && (payload(r, 0, pae_group, sizeof(pae_group)) ||
                  payload(r, ETH_HLEN + 1, &mka_type, sizeof(mka_type)))) ||
-        verdict(r, to != NULL)) goto done;
+        verdict(r, !to ? 0 : proto == ETH_P_MACSEC ? KEY_MACSEC : KEY_MKA_OR_PLAIN)) goto done;
     nftnl_rule_nlmsg_build_payload(message(tx, NFT_MSG_NEWRULE, NLM_F_CREATE | NLM_F_APPEND), r);
     result = 0;
 done:
@@ -241,7 +241,7 @@ static int provision(Transaction *tx, const Port ports[2])
     nftnl_set_set_u32(s, NFTNL_SET_ID, 1);
     nftnl_set_set_u32(s, NFTNL_SET_FLAGS, NFT_SET_TIMEOUT);
     nftnl_set_set_u32(s, NFTNL_SET_KEY_TYPE, NFT_DATA_VALUE);
-    nftnl_set_set_u32(s, NFTNL_SET_KEY_LEN, sizeof(key));
+    nftnl_set_set_u32(s, NFTNL_SET_KEY_LEN, sizeof(uint32_t));
     nftnl_set_set_u64(s, NFTNL_SET_TIMEOUT, LEASE_MS);
     nftnl_set_nlmsg_build_payload(message(tx, NFT_MSG_NEWSET, NLM_F_CREATE | NLM_F_EXCL), s);
     nftnl_set_free(s);
@@ -281,9 +281,10 @@ fail:
     return -1;
 }
 
-int dp_apply(Datapath *dp, unsigned lease)
+int dp_apply_staged(Datapath *dp, unsigned control, unsigned macsec)
 {
-    if (lease > LEASE_MS) return -1;
+    if (control > LEASE_MS || macsec > control || (macsec && !dp->protected_mode))
+        return -1;
     struct nftnl_set *s = make_set();
     if (!s) return -1;
     char buffer[8192];
@@ -292,13 +293,18 @@ int dp_apply(Datapath *dp, unsigned lease)
     int result = -1;
     if (!next(&tx)) goto done;
     nftnl_set_elems_nlmsg_build_payload(message(&tx, NFT_MSG_DELSETELEM, 0), s);
-    if (lease) {
-        if (!next(&tx)) goto done;
+    const unsigned durations[] = {control, macsec};
+    for (uint32_t key = KEY_MKA_OR_PLAIN; key <= KEY_MACSEC; key++) {
+        unsigned lease = durations[key - KEY_MKA_OR_PLAIN];
+        if (!lease) continue;
         struct nftnl_set_elem *element = nftnl_set_elem_alloc();
         if (!element) goto done;
         nftnl_set_elem_add(s, element);
         if (nftnl_set_elem_set(element, NFTNL_SET_ELEM_KEY, &key, sizeof(key))) goto done;
         nftnl_set_elem_set_u64(element, NFTNL_SET_ELEM_TIMEOUT, lease);
+    }
+    if (control) {
+        if (!next(&tx)) goto done;
         nftnl_set_elems_nlmsg_build_payload(message(&tx, NFT_MSG_NEWSETELEM, NLM_F_CREATE), s);
     }
     result = commit(&tx);
@@ -308,18 +314,26 @@ done:
     return result;
 }
 
+int dp_apply(Datapath *dp, unsigned lease)
+{
+    return dp_apply_staged(dp, lease, dp->protected_mode ? lease : 0);
+}
+
 static int element_cb(struct nftnl_set_elem *element, void *data)
 {
     uint32_t length;
     const void *value = nftnl_set_elem_get(element, NFTNL_SET_ELEM_KEY, &length);
     uint64_t *remaining = data;
-    if (*remaining || !value || length != sizeof(key) || memcmp(value, &key, sizeof(key)) ||
+    uint32_t key;
+    if (!value || length != sizeof(key) ||
         !nftnl_set_elem_is_set(element, NFTNL_SET_ELEM_EXPIRATION)) return -1;
-    *remaining = nftnl_set_elem_get_u64(element, NFTNL_SET_ELEM_EXPIRATION);
-    return *remaining && *remaining <= LEASE_MS ? 0 : -1;
+    memcpy(&key, value, sizeof(key));
+    if (key < KEY_MKA_OR_PLAIN || key > KEY_MACSEC || remaining[key - 1]) return -1;
+    remaining[key - 1] = nftnl_set_elem_get_u64(element, NFTNL_SET_ELEM_EXPIRATION);
+    return remaining[key - 1] && remaining[key - 1] <= LEASE_MS ? 0 : -1;
 }
 
-int dp_read(Datapath *dp, uint64_t *remaining)
+int dp_read_staged(Datapath *dp, uint64_t remaining[2])
 {
     struct nftnl_set *s = make_set();
     if (!s) return -1;
@@ -331,7 +345,7 @@ int dp_read(Datapath *dp, uint64_t *remaining)
     nftnl_set_free(s);
     if (mnl_socket_sendto(dp->socket, h, h->nlmsg_len) < 0) return -1;
     int64_t deadline = mono_ms() + 100;
-    *remaining = 0;
+    remaining[0] = remaining[1] = 0;
     for (;;) {
         int len = receive(dp, buffer, sizeof(buffer), deadline);
         if (len < 0) return -1;
@@ -353,6 +367,15 @@ int dp_read(Datapath *dp, uint64_t *remaining)
         }
         if (len) return -1;
     }
+}
+
+int dp_read(Datapath *dp, uint64_t *remaining)
+{
+    uint64_t stages[2];
+    if (dp_read_staged(dp, stages) || (!dp->protected_mode && stages[1]))
+        return -1;
+    *remaining = stages[0] > stages[1] ? stages[0] : stages[1];
+    return 0;
 }
 
 typedef struct {

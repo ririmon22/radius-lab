@@ -79,10 +79,15 @@ static bool same_socket(const struct stat *a, const struct stat *b)
            a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
 }
 
-static int apply(Datapath *dp, unsigned lease, uint64_t *actual)
+static int apply(Datapath *dp, unsigned lease, unsigned macsec, uint64_t *actual)
 {
-    return dp_apply(dp, lease) || dp_read(dp, actual) ||
-           (lease ? !*actual || *actual > lease : *actual != 0) ? -1 : 0;
+    uint64_t stages[2];
+    if (dp_apply_staged(dp, lease, macsec) || dp_read_staged(dp, stages) ||
+        (lease ? !stages[0] || stages[0] > lease : stages[0] != 0) ||
+        (macsec ? !stages[1] || stages[1] > macsec : stages[1] != 0))
+        return -1;
+    *actual = stages[0];
+    return 0;
 }
 
 int main(int argc, char **argv)
@@ -90,7 +95,8 @@ int main(int argc, char **argv)
     Setting cfg[] = {{"bridge",{0}}, {"port_a",{0}}, {"port_b",{0}},
                      {"mac_a",{0}}, {"mac_b",{0}}, {"control_a",{0}}, {"control_b",{0}},
                      {"radius_session_seconds",{0}}};
-    bool protected_mode = argc == 3 && !strcmp(argv[2], "--protected");
+    bool mka_only = argc == 3 && !strcmp(argv[2], "--protected-mka-only");
+    bool protected_mode = mka_only || (argc == 3 && !strcmp(argv[2], "--protected"));
     if ((argc != 2 && !protected_mode) || config_load(argv[1], cfg, 8) || strcmp(cfg[7].value, "300")) return 2;
     Port ports[2];
     for (unsigned i = 0; i < 2; i++) {
@@ -120,7 +126,7 @@ int main(int argc, char **argv)
     int rc = 1;
     signals_init();
     DatapathStats stats;
-    if (dp_open(&dp, ports, protected_mode) || apply(&dp, 0, &actual) ||
+    if (dp_open(&dp, ports, protected_mode) || apply(&dp, 0, 0, &actual) ||
         dp_stats(&dp, ports, &stats) || links_open(&links)) goto done;
     if (protected_mode && (bridge_mask_open(&mask, cfg[0].value) ||
                            if_nametoindex(cfg[0].value) != bridge)) {
@@ -155,8 +161,9 @@ int main(int argc, char **argv)
                 session_invalidate(&auth[1]);
                 fence = true;
             } else if (line && !strcmp(menu.data, "status")) {
-                uint64_t readback;
-                if (dp_read(&dp, &readback) || dp_stats(&dp, ports, &stats)) goto done;
+                uint64_t stages[2];
+                if (dp_read_staged(&dp, stages) || dp_stats(&dp, ports, &stats)) goto done;
+                uint64_t readback = protected_mode ? stages[1] : stages[0];
                 printf("accepted_a=%d accepted_b=%d generation_a=%llu generation_b=%llu "
                        "admission_a=%s admission_b=%s transfer=%s lease_ms=%llu\n", auth[0].accepted, auth[1].accepted,
                        (unsigned long long)auth[0].generation, (unsigned long long)auth[1].generation,
@@ -165,6 +172,9 @@ int main(int argc, char **argv)
                        admission_name(admission[1].generation == auth[1].generation ?
                                       admission[1].decision : ADMISSION_UNKNOWN),
                        readback ? "applied" : "closed", (unsigned long long)readback);
+                if (protected_mode)
+                    printf("mka_lease_ms=%llu macsec_lease_ms=%llu\n",
+                           (unsigned long long)stages[0], (unsigned long long)stages[1]);
                 printf("chains=%u rules=%u packets_a_b=%llu packets_b_a=%llu\n",
                        stats.chains, stats.rules, (unsigned long long)stats.packets[0],
                        (unsigned long long)stats.packets[1]);
@@ -180,7 +190,7 @@ int main(int argc, char **argv)
                 (ctrl[i].request && !same_socket(&attached[i], &present))) {
                 if (ctrl[i].request) {
                     session_invalidate(&auth[i]);
-                    if (apply(&dp, 0, &actual)) goto done;
+                    if (apply(&dp, 0, 0, &actual)) goto done;
                     fence = true;
                     observer_close(&workers[i]);
                     control_close(&ctrl[i]);
@@ -197,7 +207,7 @@ int main(int argc, char **argv)
                 events(&ctrl[i], &auth[i], &fence)) goto done;
         }
         if (fence) {
-            int result = apply(&dp, 0, &actual);
+            int result = apply(&dp, 0, 0, &actual);
             trial_log("switch", "revoke-a", auth[0].generation, result);
             trial_log("switch", "revoke-b", auth[1].generation, result);
             if (result) goto done;
@@ -218,13 +228,14 @@ int main(int argc, char **argv)
             }
             unsigned lease = inhibit ? 0 : policy_lease(auth, admission, mono_ms());
             if (stopping()) break;
-            if ((lease || actual) && apply(&dp, lease, &actual)) goto done;
+            unsigned macsec = protected_mode && !mka_only ? lease : 0;
+            if ((lease || actual) && apply(&dp, lease, macsec, &actual)) goto done;
             recheck = mono_ms() + POLL_MS;
         }
     }
     rc = 0;
 done:
-    if (dp.socket && apply(&dp, 0, &actual)) rc = 1;
+    if (dp.socket && apply(&dp, 0, 0, &actual)) rc = 1;
     if (bridge_mask_close(&mask)) {
         fputs("protected bridge mask restoration unverified\n", stderr);
         rc = 1;

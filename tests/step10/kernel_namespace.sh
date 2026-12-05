@@ -67,3 +67,7 @@ assert len(sets) == 1 and not sets[0].get("elem")'
 printf '%s\n' "$set_json"
 puts='expired lease: both directions blocked after writer exit'
 printf '%s\n' "$puts"
+
+# Reuse the isolated ports for the protected profile after the plain lease test.
+"${run[@]}" "$nft" delete table bridge rlab10
+"${run[@]}" "$probe" --protected

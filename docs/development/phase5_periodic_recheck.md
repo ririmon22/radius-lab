@@ -60,3 +60,14 @@ Phase 5 serverビルドに `freeradius-3.2.11-recheck.patch` を追加した。�
 実行環境ではQEMU 10.2.1をTCG・ディスクなしで起動し、QMPの `query-kvm` が `enabled=false` を返すところまで確認した。 `/dev/kvm` は存在せず、`unshare -Urn true` は `Operation not permitted` だった。ワークスペースと一時領域から既存4VMのqcow2を確認できず、ゲスト起動・時計調整は未実施。
 
 次は既存hostapd/NASのセッション監視へ試行の開始・明示失敗を接続し、FreeRADIUSの評価結果を台帳へ運ぶ。続いて、設定と周期処理、認証済み許可通知、SAの鮮度を検査する経路を実装して、Switchのnftablesリースへ適用する。RC-01〜07の実通信判定は継続事項とする。
+
+## Switchの段階別nftables書込み
+
+`switch_controller` は `dp_apply_staged` で対象セットを原子的に更新し、両要素の残時間を別々に読み戻す。キー1は平文プロファイルの転送または保護プロファイルのMKA、キー2はMACsec。キー2のリースをキー1より長く設定する入力と、平文プロファイルでキー2を設定する入力を拒否する。取消しでは同じトランザクションで両方を消去する。
+
+専用Switchゲストでは既存のSwitch設定に対し `switch_controller <設定パス> --protected-mka-only` で起動できる。既存のNAS判定が揃う間だけMKAを許可し、MACsecデータは閉鎖する。 `status` の `mka_lease_ms` と `macsec_lease_ms` でそれぞれの読戻し値を確認する。既存の `--protected` は過去の試行再現用で両キーに同じリースを適用する。認証済みSA状態を必須にする新しい運用経路は未接続のため、周期再確認の受入には使用しない。
+
+- 既存の専用依存で `make all test` と `kernel_lease` のビルドに成功。 `tests/step10/kernel_namespace.sh <kernel_lease> <Netfilterステージ> [switch_controller]` に保護プロファイルの段階変更と読戻し試験を追加し、シェル構文を確認した。
+- 現ホストでは `nft list tables` と `unshare -Urn true` が権限エラーとなった。カーネルへの書込み、読み戻し、通信、SA撤去は未実施。
+- 既存4VMのディスクは `.radius-lab-local/run-07c-01/{a,b,switch,radius}/disk.qcow2` に存在する。Switchイメージの `qemu-img info --backing-chain` は共有ロックを取得できなかった。 `/dev/kvm` も利用できず、既存VMのディスクや設定は操作していない。隔離ゲストでテストを再開する際は、先にロック所有者とQMPの稼働状態を確認する。
+- 次はAuthenticatorの試行・明示失敗とFreeRADIUSの独立判定を端末台帳へ接続し、独立タイマーと認証済み通知を実装する。通知とSA状態を検証した `recheck_lease` の判定を今回の段階別書込みへ渡し、実プロセス間通知、カーネル適用、実通信を順に確認する。

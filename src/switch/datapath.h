@@ -7,6 +7,10 @@
 typedef struct { unsigned ifindex; uint8_t mac[6]; } Port;
 typedef struct { struct mnl_socket *socket; uint32_t seq; bool protected_mode; } Datapath;
 int dp_open(Datapath *dp, const Port ports[2], bool protected_mode);
+/* Apply both timeout elements atomically. macsec_ms cannot exceed control_ms.
+ * Readback indices are control/plain and protected data, in that order. */
+int dp_apply_staged(Datapath *dp, unsigned control_ms, unsigned macsec_ms);
+int dp_read_staged(Datapath *dp, uint64_t remaining_ms[2]);
 int dp_apply(Datapath *dp, unsigned lease_ms);
 int dp_read(Datapath *dp, uint64_t *remaining_ms);
 typedef struct { uint64_t packets[2], bytes[2]; unsigned chains, rules; } DatapathStats;
