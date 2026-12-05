@@ -1,5 +1,5 @@
 #include "tls13.h"
-#include "exchange.h"
+#include "teap_policy.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -49,8 +49,8 @@ static void mock_evidence_tunnel(SSL *client, SSL *server, const uint8_t ids[2][
 {
     uint8_t device[EVIDENCE_ID] = {1};
     uint8_t reference[EVIDENCE_DIGEST] = {2}, bad_measurement[EVIDENCE_DIGEST] = {3};
-    uint8_t challenge_record[EVIDENCE_REQUEST_WIRE], reply[EVIDENCE_REPLY_WIRE_MAX];
-    uint8_t received[EVIDENCE_REQUEST_WIRE];
+    uint8_t challenge_record[TEAP_EVIDENCE_REQUEST], reply[TEAP_EVIDENCE_REPLY_MAX];
+    uint8_t received[TEAP_EVIDENCE_REQUEST];
     _Static_assert((int) EVIDENCE_SESSION == (int) TEAP_ID, "TEAP session identifier length");
     _Static_assert(sizeof(received) >= sizeof(reply), "test receive buffer");
     EVP_PKEY *signer = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "prime256v1");
@@ -63,21 +63,37 @@ static void mock_evidence_tunnel(SSL *client, SSL *server, const uint8_t ids[2][
     assert(public_key);
     OPENSSL_free(der);
 
+    /* Arbitrary test value confined to this in-memory transport. */
+    const uint32_t pen = 0xfffffe;
+    TeapEvidencePolicy missing_binding = {0};
+    assert(teap_evidence_begin(&missing_binding, pen, true, false, device, ids[1],
+                               1, 10, challenge_record) == -1);
+    assert(!teap_evidence_allows_result(&missing_binding, 2));
+
     for (unsigned reject = 0; reject <= 1; ++reject) {
-        EvidenceChallenge challenge;
+        TeapEvidencePolicy policy = {0};
         size_t length, written;
-        assert(!evidence_issue(&challenge, device, ids[1], 1, 10));
-        assert(!evidence_exchange_request(&challenge, challenge_record));
+        assert(!teap_evidence_begin(&policy, pen, true, true, device, ids[1],
+                                    1, 10, challenge_record));
+        assert(!teap_evidence_allows_result(&policy, 1));
         assert(SSL_write_ex(server, challenge_record, sizeof(challenge_record), &written));
         assert(written == sizeof(challenge_record));
         assert(SSL_read_ex(client, received, sizeof(received), &length));
-        assert(!evidence_exchange_reply(received, length, device, ids[0],
-                                        reject ? bad_measurement : reference,
-                                        signer, reply, &length));
+        assert(teap_evidence_reply(pen - 1, true, true, received, length, device, ids[0], reference,
+                                   signer, reply, &written) == -1);
+        assert(teap_evidence_reply(pen, true, false, received, length, device, ids[0],
+                                   reference, signer, reply, &written) == -1);
+        assert(!teap_evidence_reply(pen, true, true, received, length, device, ids[0],
+                                    reject ? bad_measurement : reference, signer, reply, &length));
         assert(SSL_write_ex(client, reply, length, &written) && written == length);
         assert(SSL_read_ex(server, received, sizeof(received), &length));
-        assert(evidence_exchange_accept(&challenge, received, length, reference, public_key, 2) ==
+        TeapEvidencePolicy bad_length = policy;
+        assert(teap_evidence_verify(&bad_length, received, length - 1, reference, public_key, 2) == -1);
+        assert(!teap_evidence_allows_result(&bad_length, 2));
+        assert(teap_evidence_verify(&policy, received, length, reference, public_key, 2) ==
                (reject ? -1 : 0));
+        assert(teap_evidence_allows_result(&policy, 2) == !reject);
+        assert(!teap_evidence_allows_result(&policy, 10));
     }
     EVP_PKEY_free(public_key);
     EVP_PKEY_free(signer);

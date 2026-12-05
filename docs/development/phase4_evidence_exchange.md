@@ -16,3 +16,11 @@ BIOペアを使った相互認証済みOpenSSL TLS 1.3で、両側が別々に�
 - Crypto-Bindingに成功した後、保護された最終Resultを返す前にChallenge／Responseを処理する状態を両ロールへ追加する。再送はEAPの応答キャッシュと整合させ、別セッションのレコードは受理しない。
 - Vendor-Specific TLV候補には配備者が使用できるPENが必要。例示用PEN 32473は送信用に採らない。PENの割当を前提としない隔離試験の候補として、EAP-Payloadで実験用EAP Type 255を運ぶ方法がある。既存の内側EAP-TLSと連鎖させる場合は、追加内側方式の鍵履歴更新、Intermediate-Result、Crypto-Bindingを含めて確認する。現時点の符号化はこの選択に依存させていない。 [RFC 9930 §§4.2.8、6](https://www.rfc-editor.org/rfc/rfc9930.html) · [RFC 5612 §2](https://www.rfc-editor.org/rfc/rfc5612.html#section-2) · [RFC 3748 §5.8](https://www.rfc-editor.org/rfc/rfc3748.html#section-5.8)
 - 模擬署名鍵とReference Valueを端末登録に結び付け、最終EAP成功・Access-Acceptを評価成功に依存させる。両端の評価合格と片側不合格を4VMで確認してからPhase 5へ進む。Phase 5の生成・配送、両端受領、MKA登録、永続世代、取消し及びMACsec疎通は未実施。
+
+## TEAP用フレーミングと最終Resultの判定
+
+`src/attestation/teap_policy.c` に、RFC 9930のVendor-Specific TLVヘッダーと、TEAPセッションごとの評価判定を実装した。PENを呼出元の設定から受け取り、試験コード以外ではPENを固定しない。外側の必須フラグ、長さ、予約領域、PENを照合し、例示専用の32473は拒否する。この交換は内側EAP-TLSの認証後に行う接続ポリシーの評価として扱い、MSK／EMSKを別途導出しない。必須Vendor TLVは保護された最終Resultと別メッセージで送る。 [RFC 9930 §4.2.8](https://www.rfc-editor.org/rfc/rfc9930.html#section-4.2.8) · [RFC 5612](https://www.rfc-editor.org/rfc/rfc5612.html)
+
+受信側・送信側の両APIは内側認証とCrypto-Bindingの成立を要求する。サーバー側はセッションごとに一度だけChallengeを発行し、受理前、検証失敗後、期限切れ後は最終Resultを許可しない。OpenSSL相互TLSのメモリー内試験で、正常時だけの許可、正しく署名された異なる測定値、PEN不一致、長さ不正、結合未確認、期限切れの拒否を確認した。試験の数値はメモリー内でのみ使用し、実配備用のPENは未確定。
+
+次の接続箇所はFreeRADIUSのIntermediate-ResultとCrypto-Binding応答の検証後、およびSupplicantの保護済みTEAPデータの処理。サーバーは検証済みの結果だけで保護された最終Resultに進み、Supplicantは設定されたPENとセッション内の順序を検査する。両OSSの接続、4VMでの両端合格・片側拒否、Phase 5の実行は残件。

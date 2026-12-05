@@ -69,3 +69,5 @@ Phase 3共通部はOpenSSLの `SSL_export_keying_material` とEVP_MAC、模擬Ev
 Phase 3の限定改修はwpa_supplicant 2.12のWired、OpenSSL、EAP-TLS及びEAP-TEAP設定と、FreeRADIUS 3.2.11の実験モジュール `rlm_eap_teap` を別ビルドで使用する。FreeRADIUSのlibtalloc依存と既存のOCSP Stapling・保護成功パッチを引き継ぐ。固定アーカイブとビルド対象は[固定版への接続記録](../development/phase3_teap13_integration.md)に記載した。
 
 修正版のPhase 3は既存の専用ゲストとOpenSSL 3.5.10で4VM実測した。Phase 4のレコード構文・署名検証は既存OpenSSL EVP APIを再利用し、新しいOSS依存は追加していない。[Phase 3実測](../development/phase3_teap13_integration.md) · [Phase 4実装状況](../development/phase4_evidence_exchange.md)
+
+2026-12-05のPhase 3再試験は採用OSS・ビルドを変更せず、試験CAでOCSP応答とCRLを更新して実施した。Phase 4のTEAP用フレーミングと評価判定は既存のOpenSSL接続とEVPを使用し、新規依存はない。

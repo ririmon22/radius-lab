@@ -57,3 +57,5 @@ wpa_supplicant 2.12とFreeRADIUS 3.2.11のTEAPにTLS 1.3の鍵導出を接続し
 修正版の4VMで正常通信、結合不一致時の最終EAP-Failure、Bだけ認可された状態での遮断、65秒後の遮断維持を確認した。元の読取専用ISOを復元し、試験プロセスの終了を確認した。[Phase 3再試験結果](phase3_teap13_integration.md)
 
 Phase 4は、版付きのChallenge／Responseと、TLSから独立に取得したSession-Idを使う署名済みEvidenceの受理・拒否を単体およびOpenSSL相互TLS上で確認した。再開地点は、独自レコードの搬送方式を固定した上で、両OSSのCrypto-Bindingから最終Resultまでの状態機械へ接続するところ。[Phase 4実装状況](phase4_evidence_exchange.md)
+
+2026-12-05は失効情報を更新し、修正版で `teapdec05good`／`teapdec05bad` が合格した。元のISOへの復元と専用プロセスの終了を確認。Phase 4はVendor-Specific TLVと評価完了を判定する共通APIの相互TLS試験まで進んだ。次は両OSSへの接続と4VM実測。詳細は[Phase 3](phase3_teap13_integration.md)と[Phase 4](phase4_evidence_exchange.md)。
