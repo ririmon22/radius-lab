@@ -34,7 +34,7 @@ Phase 02への移行条件は、STEP 17の理解度確認、合意済みの文�
 | 2 | Linux Kernel MACsec。A・Bで終端、Switchは暗号文を透過転送 | Phase 1のMKAが成立。双方向通信、SAK更新、リプレイ防止、平文の遮断を確認 | 実装済み。双方向ping・UDP、暗号化フレーム、平文遮断、試験用SAK切替の通信継続を4VMで実測。通常更新とSV-05の完全性・リプレイ異常は正式検証の残件。[実測](docs/development/phase1_2_protected_trials.md) · [運用初期化](docs/development/phase2_operational_init.md) |
 | 3 | TLSトンネル型EAP。TEAP等の固定ソースを比較し、追加メッセージとEAP結果の連携を設計 | Phase 2レビュー後。標準仕様と独自拡張を明示し、TLS 1.3構成を実測 | 固定版2.12／3.2.11と専用OpenSSLで修正版の4VM正常・代表異常が合格。断片・再送の網羅検証は残件。[実測状況](docs/development/phase3_teap13_integration.md) |
 | 4 | 最終EAP成功前のRemote Attestation。署名済み模擬EvidenceとReference Valueで評価 | Phase 3のトンネルと成功ゲートが成立。不合格・判定不能で接続を拒否 | 実験EAP Type 255を固定版両OSSへ統合。4VMで両端合格・片側不一致を実測。正式配備の拡張識別子と再送の網羅検証は残件。[実装状況](docs/development/phase4_evidence_exchange.md) |
-| 5 | 健全性評価済みA・Bへの共通CAK／CKN配送とMKAへの登録 | Phase 1〜4の結果を再利用。受領確認、鍵更新・破棄、旧鍵・片側更新時の遮断を確認 | 共通鍵配送を固定版両OSSへ統合し、隔離実TEAPで正常・片側受領拒否を確認。MKA・Switch接続、4VMのMACsec実測は残件。[実装状況](docs/development/phase5_delivery.md) |
+| 5 | 健全性評価済みA・Bへの共通CAK／CKN配送とMKAへの登録 | Phase 1〜4の結果を再利用。受領確認、鍵更新・破棄、旧鍵・片側更新時の遮断を確認 | 固定版で配送を統合し、4VMで配送鍵による双方向MACsec、片側ACK未完了の遮断を実測。製品Switchの状態通知と独立リース、RADIUS周期回収、無応答試験は残件。[実装状況](docs/development/phase5_delivery.md) |
 | 6 | I-O DATA BSH-G08MBを第一候補とした実機統合 | 認証、各EAP方式、MKA転送、MACsec転送、ポート制御の同時成立を実機で確認 | 実機試験の機材・観測点を整理済み。実機未測定。[準備](docs/development/phase5_delivery.md#phase-6の準備) |
 
 [Phase 0の既存STEP計画](docs/development/level0_codex_plan.md) · [構成、再利用、残作業](docs/development/e2e_architecture.md) · [検証計画](docs/development/e2e_verification_plan.md)

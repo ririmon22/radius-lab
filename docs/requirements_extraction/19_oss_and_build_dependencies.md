@@ -81,3 +81,5 @@ Phase 4はwpa_supplicant 2.12、FreeRADIUS 3.2.11と専用OpenSSL 3.5.10を維�
 Phase 5の配送共通部は既存OpenSSLに加え、Linux標準のファイル操作・`flock()`・`fsync()` を使用する。新規OSS依存なし。台帳は永続ローカルファイルを前提とする。
 
 Phase 5の実TEAPループバックは既存のwpa_supplicant 2.12、FreeRADIUS 3.2.11と専用OpenSSL 3.5.10を使用した。採番ワーカーは既存Linux環境のpthreadとシステムコールを使う。新規OSS依存はない。
+
+Phase 5のKaY接続は固定版wpa_supplicant 2.12の既存Linux MACsecドライバとゲスト導入済みlibnl3を再利用した。相手UIDとローカル鍵配送はLinuxの `SO_PEERCRED`、Unix SOCK_SEQPACKETを使用。新規OSS依存はない。
