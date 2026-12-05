@@ -1,10 +1,12 @@
 #include "evidence.h"
+#include "cak.h"
 #include "exchange.h"
 #include "pair.h"
 #include <assert.h>
 #include <openssl/core_names.h>
 #include <openssl/params.h>
 #include <stdio.h>
+#include <string.h>
 
 static EVP_PKEY *key(void)
 {
@@ -66,5 +68,28 @@ int main(void)
     assert(pair_prepare(&receipt, id, 1, session, good, 10, 11) == -1);
     assert(!pair_prepare(&receipt, id, 2, session, good, 10, 11));
     assert(!pair_ready(&receipt, 10));
-    puts("mock Evidence and pair-generation unit tests: pass");
+    CakDelivery delivery = {0};
+    CakMaterial a, b;
+    assert(cak_delivery_stage(&delivery, id, 1, session, bad, 1, 10) == -1);
+    assert(!cak_delivery_stage(&delivery, id, 1, session, good, 1, 10));
+    assert(cak_delivery_ack(&delivery, 0, id, session[0], 1, 2) == -1);
+    assert(!cak_delivery_offer(&delivery, 0, id, session[0], 1, 2, &a));
+    assert(!cak_delivery_ack(&delivery, 0, id, session[0], 1, 2));
+    assert(!cak_delivery_ready(&delivery, 2));
+    assert(cak_delivery_offer(&delivery, 1, id, session[0], 1, 2, &b) == -1);
+    assert(!cak_delivery_offer(&delivery, 1, id, session[1], 1, 2, &b));
+    assert(!memcmp(&a, &b, sizeof(a)));
+    assert(!cak_delivery_ack(&delivery, 1, id, session[1], 1, 2));
+    assert(cak_delivery_ready(&delivery, 2));
+    assert(!cak_delivery_ready(&delivery, 10));
+    CakMaterial cleared = {0};
+    assert(!memcmp(&cleared, &delivery.material, sizeof(cleared)));
+    assert(cak_delivery_stage(&delivery, id, 1, session, good, 10, 11) == -1);
+    assert(!cak_delivery_stage(&delivery, id, 2, session, good, 10, 11));
+    cak_delivery_cancel(&delivery);
+    assert(!cak_delivery_ready(&delivery, 10));
+    cak_material_clear(&a);
+    cak_material_clear(&b);
+
+    puts("mock Evidence, pair-generation and CAK delivery state unit tests: pass");
 }

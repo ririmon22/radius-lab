@@ -17,7 +17,7 @@ actual=$("$work/tls13" "$work/leaf.pem" "$work/leaf.key" "$work/ca.pem")
 expected=$(python3 -c 'import hmac; print(hmac.new(bytes(range(20)), bytes(range(40))+bytes(40)+bytes((0x37,1,2,3)), "sha256").digest()[:20].hex())')
 test "$actual" = "$expected"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags openssl) -Isrc/attestation \
-    src/attestation/evidence.c src/attestation/exchange.c src/attestation/pair.c tests/phase3/evidence_pair.c $(pkg-config --libs openssl) -o "$work/evidence"
+    src/attestation/evidence.c src/attestation/exchange.c src/attestation/pair.c src/attestation/cak.c tests/phase3/evidence_pair.c $(pkg-config --libs openssl) -o "$work/evidence"
 "$work/evidence"
 printf '%s\n' 'TLS 1.3 mutual TLS, TEAP derivation, independent MAC and mismatch rejection: pass'
 printf '%s\n' 'TLS 1.3 mock Evidence exchange, accepted and rejected measurement: pass'
