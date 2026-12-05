@@ -77,3 +77,5 @@ Phase 4の隔離用EAP Type 255のフレーミングと評価判定は既存Open
 Phase 4の登録選択は既存OpenSSLのTLS検証結果と `X509_digest()` を使用する。無鍵内側方式の導出は既存Exporterを利用し、新規ライブラリ依存はない。
 
 Phase 4はwpa_supplicant 2.12、FreeRADIUS 3.2.11と専用OpenSSL 3.5.10を維持し、Phase 4用パッチを追加した。Phase 5共通部は既存OpenSSLの乱数と消去APIを利用する。新規ライブラリ依存はない。
+
+Phase 5の配送共通部は既存OpenSSLに加え、Linux標準のファイル操作・`flock()`・`fsync()` を使用する。新規OSS依存なし。台帳は永続ローカルファイルを前提とする。
