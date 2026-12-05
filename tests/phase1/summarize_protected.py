@@ -26,10 +26,10 @@ def mka_parameters(body):
         size = (end + 3) & ~3
 
 
-def summarize(path, since):
+def summarize(path, since, until=None):
     records = Counter()
     for timestamp, frame in packets(path):
-        if timestamp < since or len(frame) < 18:
+        if timestamp < since or (until is not None and timestamp > until) or len(frame) < 18:
             continue
         role = ENDPOINTS.get(frame[6:12], "switch")
         protocol = frame[12:14]
@@ -62,9 +62,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pcaps", type=Path)
     parser.add_argument("--since-us", type=int, required=True)
+    parser.add_argument("--until-us", type=int)
     args = parser.parse_args()
     for link in ("as", "bs", "sr"):
-        print(link, sorted(summarize(args.pcaps / f"{link}.pcap", args.since_us).items()))
+        print(link, sorted(summarize(args.pcaps / f"{link}.pcap", args.since_us, args.until_us).items()))
 
 
 if __name__ == "__main__":

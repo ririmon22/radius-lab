@@ -56,6 +56,10 @@ if [[ $prepared == 0 ]]; then
         for name in pair cak generation cak_wire cak_frame cak_peer rendezvous pair_worker pair_exchange; do
             cp "$repo/src/attestation/$name.c" "$repo/src/attestation/$name.h" "$target/"
         done
+        if [[ $role == peer ]]; then
+            patch --batch --forward --fuzz=0 -p1 < "$repo/patches/phase5/wpa-2.12-cak-ipc.patch"
+            cp "$repo/src/attestation/cak_ipc."{c,h} "$target/"
+        fi
     fi
     cp "$repo/src/teap/tls13.h" "$target/rlab_teap13.h"
     sed 's/"tls13.h"/"rlab_teap13.h"/' "$repo/src/teap/tls13.c" > "$target/rlab_teap13.c"
@@ -74,6 +78,9 @@ CONFIG_EAP_TEAP=y
 CONFIG_IEEE8021X_EAPOL=y
 CONFIG_EAPOL_TEST=y
 CONFIG
+    if [[ ${RLAB_TEAP_MACSEC_BUILD:-0} == 1 ]]; then
+        printf '%s\n' CONFIG_DRIVER_MACSEC_LINUX=y CONFIG_MACSEC=y CONFIG_LIBNL32=y >> .config
+    fi
     if [[ -n $ssl ]]; then
         printf 'CFLAGS += -I%s/include\nLIBS += -L%s/lib -Wl,-rpath,%s/lib\n' "$ssl" "$ssl" "$ssl" >> .config
     fi

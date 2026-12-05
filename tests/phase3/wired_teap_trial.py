@@ -20,6 +20,7 @@ def guest_python(source):
 
 class WiredTeapTrial(AdmissionTrial):
     phase4 = False
+    phase5 = False
     switch_binary = "/home/lab/phase2-switch-init-01/switch_controller"
 
     def start_radius(self):
@@ -59,7 +60,21 @@ site.write_text(text)
             radius = "/home/lab/phase4-radius-01/install/sbin/radiusd"
             environment = ("OPENSSL_CONF=/mnt/rlab-phase4/openssl-policy.cnf "
                            "RLAB_TEAP_EVIDENCE_SERVER=/mnt/rlab-phase4/wired.registry")
-        self.launch("radius", "radius", f"env {environment} {radius} -f -l stdout -d {work}/raddb")
+        if self.phase5:
+            radius = "/home/lab/phase5-radius-01/install/sbin/radiusd"
+            self.cmd("radius", f"sudo sed -i 's|^prefix = /home/lab/phase4-radius-01/install$|"
+                     f"prefix = /home/lab/phase5-radius-01/install|' {work}/raddb/radiusd.conf && "
+                     f"sudo grep -qx 'prefix = /home/lab/phase5-radius-01/install' {work}/raddb/radiusd.conf")
+            journal = work + "/generations"
+            self.cmd("radius", f"printf '0\n' | sudo tee {journal} >/dev/null && sudo chmod 600 {journal}")
+            environment += f" RLAB_TEAP_PHASE5_JOURNAL={journal}"
+        command = f"env {environment} {radius} -f -l stdout -d {work}/raddb"
+        if getattr(self, "trace_radius", False):
+            command = f"env {environment} {radius} -f -xx -l stdout -d {work}/raddb"
+            selected = r"/Phase 4: Evidence (accepted|rejected)|Phase 5: (pair|second binding)|(eap_teap: ERROR|Phase 2: (Crypto-Binding|Peer did not send|Peer sent|Received Error|Unexpected|Internal|Sent))|Sent Access-(Reject|Accept|Challenge)|EAP code [0-9]/ {print; fflush()}"
+            command = f"exec {command} > >(awk {shlex.quote(selected)}) 2>&1"
+            command = "bash -c " + shlex.quote(command)
+        self.launch("radius", "radius", command)
 
     def start_peer(self, side):
         self.peer_generations[side] = 1
@@ -93,8 +108,20 @@ for line in text.splitlines():
             tree = "/home/lab/phase4-wired-peer-01/wpa_supplicant-2.12"
             registry = "peer-bad.registry" if self.mode == "evidence-reject" and side == "a" else "peer.registry"
             environment += f" RLAB_TEAP_EVIDENCE_PEER=/home/lab/phase4-local-01/{registry}"
+        if self.phase5:
+            tree = self.kay_tree
+            journal = path + "/generations"
+            floor = "18446744073709551615\n" if side == "a" and self.mode == "unreceived" else ""
+            self.cmd(side, f"printf '0\n{floor}' | sudo tee {journal} >/dev/null && sudo chmod 600 {journal}")
+            environment += (f" RLAB_TEAP_PHASE5_PEER_JOURNAL={journal}"
+                            f" RLAB_TEAP_PHASE5_PAIR={self.pair_id}"
+                            f" RLAB_TEAP_CAK_PUBLISH={self.base}/kay/cak.sock")
         wpa = tree + "/wpa_supplicant/wpa_supplicant"
-        self.launch(side, "peer1", f"env {environment} {wpa} -D wired -i access0 -c {path}/peer.conf")
+        command = f"env {environment} {wpa} -D wired -i access0 -c {path}/peer.conf"
+        if self.phase5 and getattr(self, "trace_radius", False):
+            selected = r"!/hexdump/ && /CTRL-EVENT-EAP-(FAILURE|SUCCESS|METHOD)|EAP-TEAP: .*([Ii]ntermediate|Crypto-Binding|Result|crypto binding)|EAP-TEAP: (Invalid|Missing|TLS processing failed|No recognized|Server rejected|EAP authentication|Protected Result|Authentication failed|Unexpected|.*did not match)/ {print; fflush()}"
+            command = "bash -c " + shlex.quote(f"exec {command} -d > >(awk {shlex.quote(selected)}) 2>&1")
+        self.launch(side, "peer1", command)
         self.wait_path(side, path + "/control/access0")
 
     def authenticate(self, side):

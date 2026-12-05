@@ -35,7 +35,7 @@
  	evidence_registry_clear(&evidence->registry);
  	return 0;
  }
-@@ -1830,8 +1843,70 @@
+@@ -1830,8 +1843,75 @@
  	RINFO("Phase 4: Evidence accepted");
  	eap_teap_append_crypto_binding(request, tls_session);
  	eap_teap_append_result(request, tls_session, PW_CODE_ACCESS_ACCEPT);
@@ -64,8 +64,10 @@
 +
 +	if (!journal || clock_gettime(CLOCK_MONOTONIC, &now) ||
 +	    evidence->registry.count != 2 ||
-+	    !teap_evidence_allows_result(&evidence->policy, now.tv_sec))
++	    !teap_evidence_allows_result(&evidence->policy, now.tv_sec)) {
++		RINFO("Phase 5: pair prerequisites rejected");
 +		return PW_CODE_ACCESS_REJECT;
++	}
 +
 +	/* The isolated profile has exactly one pair, in registry order. */
 +	memcpy(pair, evidence->registry.entries[0].device, sizeof(pair));
@@ -103,12 +105,15 @@
 +		result = -1;
 +	}
 +	OPENSSL_cleanse(wire, sizeof(wire));
-+	if (result)
++	if (result) {
++		RINFO("Phase 5: pair exchange rejected");
 +		return PW_CODE_ACCESS_REJECT;
++	}
++	RINFO("Phase 5: pair exchange progressed");
  	tls_handshake_send(request, tls_session);
  	return PW_CODE_ACCESS_CHALLENGE;
  }
-@@ -1961,6 +2036,39 @@
+@@ -1961,6 +2041,41 @@
  			return PW_CODE_ACCESS_REJECT;
  		return rlab_evidence_start(request, eap_session, tls_session, evidence_path);
  	}
@@ -117,8 +122,10 @@
 +		struct rlab_evidence_session *ev = t->evidence;
 +		if (!ev->exchange.registered) {
 +			talloc_free(fake);
-+			if (!gotcryptobinding || !gotintermedresult || gotresult)
++			if (!gotcryptobinding || !gotintermedresult || gotresult) {
++				RINFO("Phase 5: second binding response incomplete");
 +				return PW_CODE_ACCESS_REJECT;
++			}
 +			return rlab_pair_message(request, eap_session, tls_session, NULL, 0);
 +		}
 +		if (!ev->exchange.complete || !t->result_final ||
@@ -148,7 +155,7 @@
  	if (evidence_path && gotresult) {
  		struct timespec now;
  		struct rlab_evidence_session *evidence = t->evidence;
-@@ -2048,8 +2156,12 @@
+@@ -2048,8 +2163,12 @@
  	data = tls_session->clean_out.data;
  
  	t = (teap_tunnel_t *) tls_session->opaque;

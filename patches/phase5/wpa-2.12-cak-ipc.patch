@@ -1,0 +1,301 @@
+--- a/src/eap_peer/eap_teap.c
++++ b/src/eap_peer/eap_teap.c
+@@ -19,6 +19,7 @@
+ #include "crypto/registry.h"
+ #include "crypto/cak_peer.h"
+ #include "crypto/cak_frame.h"
++#include "crypto/cak_ipc.h"
+ #include "utils/eloop.h"
+ 
+ SSL *rlab_teap_ssl(struct tls_connection *conn);
+@@ -61,6 +62,7 @@
+ 	bool binding_verified;
+ 	unsigned int evidence_round;
+ 	CakPeerPending cak_pending;
++	int cak_ipc_fd;
+ 	struct wpabuf *cak_request, *cak_response;
+ 	bool cak_defer, cak_ready;
+ 	uint64_t cak_poll_sent;
+@@ -102,6 +104,7 @@
+ 	data = os_zalloc(sizeof(*data));
+ 	if (!data)
+ 		return NULL;
++	data->cak_ipc_fd = -1;
+ 	data->teap_version = EAP_TEAP_VERSION;
+ 
+ 	if (config->phase1)
+@@ -154,11 +157,48 @@
+ 	eap_notify_pending(eloop_ctx);
+ }
+ 
++static void cak_close_publisher(struct eap_teap_data *data)
++{
++	if (data->cak_ipc_fd >= 0)
++		close(data->cak_ipc_fd);
++	data->cak_ipc_fd = -1;
++	cak_peer_cancel(&data->cak_pending);
++}
++
++int rlab_teap_eap_success(struct eap_sm *sm)
++{
++	const char *path = getenv("RLAB_TEAP_CAK_PUBLISH");
++	const char *pair_hex = getenv("RLAB_TEAP_PHASE5_PAIR");
++	struct eap_teap_data *data = sm->eap_method_priv;
++	struct os_reltime now;
++	uint8_t pair[EVIDENCE_ID], session[TEAP_ID];
++
++	if (!path)
++		return 0;
++	if (!sm->m || sm->m->vendor != EAP_VENDOR_IETF || sm->m->method != EAP_TYPE_TEAP ||
++	    !data || !data->success || !pair_hex || os_strlen(pair_hex) != 2 * EVIDENCE_ID ||
++	    hexstr2bin(pair_hex, pair, sizeof(pair)) || os_get_reltime(&now) ||
++	    !cak_peer_live(&data->cak_pending, now.sec) ||
++	    teap13_id(rlab_teap_ssl(data->ssl.conn), session))
++		return -1;
++
++	if (data->cak_ipc_fd >= 0)
++		return 0;
++	data->cak_ipc_fd = cak_ipc_connect(path, geteuid());
++	if (data->cak_ipc_fd < 0 ||
++	    cak_ipc_publish(data->cak_ipc_fd, geteuid(), &data->cak_pending,
++			    pair, session, now.sec)) {
++		cak_close_publisher(data);
++		return -1;
++	}
++	return 0;
++}
++
+ static void cak_pending_expire(void *eloop_ctx, void *timeout_ctx)
+ {
+ 	(void)eloop_ctx;
+ 	struct eap_teap_data *data = timeout_ctx;
+-	cak_peer_cancel(&data->cak_pending);
++	cak_close_publisher(data);
+ }
+ 
+ static void cak_poll_clear(struct eap_sm *sm, struct eap_teap_data *data)
+@@ -169,7 +209,7 @@
+ 	wpabuf_free(data->cak_response);
+ 	data->cak_request = NULL;
+ 	data->cak_response = NULL;
+-	cak_peer_cancel(&data->cak_pending);
++	cak_close_publisher(data);
+ }
+ 
+ static void eap_teap_deinit(struct eap_sm *sm, void *priv)
+--- a/src/eap_peer/eap.c
++++ b/src/eap_peer/eap.c
+@@ -1234,6 +1234,10 @@
+ }
+ 
+ 
++#ifdef RLAB_CAK_IPC
++int rlab_teap_eap_success(struct eap_sm *sm);
++#endif
++
+ static void eap_peer_sm_step_received(struct eap_sm *sm)
+ {
+ 	int duplicate = eap_peer_req_is_duplicate(sm);
+@@ -1245,9 +1249,15 @@
+ 	 */
+ 	if (sm->rxSuccess && sm->decision != DECISION_FAIL &&
+ 	    (sm->reqId == sm->lastId ||
+-	     eap_success_workaround(sm, sm->reqId, sm->lastId)))
++	     eap_success_workaround(sm, sm->reqId, sm->lastId))) {
++#ifdef RLAB_CAK_IPC
++		if (rlab_teap_eap_success(sm)) {
++			SM_ENTER(EAP, FAILURE);
++			return;
++		}
++#endif
+ 		SM_ENTER(EAP, SUCCESS);
+-	else if (sm->workaround && sm->lastId == -1 && sm->rxSuccess &&
++	} else if (sm->workaround && sm->lastId == -1 && sm->rxSuccess &&
+ 		 !sm->rxFailure && !sm->rxReq && eap_peer_sm_allow_canned(sm))
+ 		SM_ENTER(EAP, SUCCESS); /* EAP-Success prior any EAP method */
+ 	else if (sm->workaround && sm->lastId == -1 && sm->rxFailure &&
+--- a/wpa_supplicant/Makefile
++++ b/wpa_supplicant/Makefile
+@@ -802,7 +802,8 @@
+ ifdef CONFIG_EAP_TEAP
+ # EAP-TEAP
+ SRC_EAP_TEAP = ../src/eap_peer/eap_teap.c
+-SRC_EAP_TEAP += ../src/eap_common/eap_teap_common.c ../src/crypto/rlab_teap13.c ../src/crypto/evidence.c ../src/crypto/exchange.c ../src/crypto/registry.c ../src/crypto/teap_policy.c ../src/crypto/pair.c ../src/crypto/cak.c ../src/crypto/cak_wire.c ../src/crypto/cak_frame.c ../src/crypto/cak_peer.c ../src/crypto/generation.c
++SRC_EAP_TEAP += ../src/eap_common/eap_teap_common.c ../src/crypto/rlab_teap13.c ../src/crypto/evidence.c ../src/crypto/exchange.c ../src/crypto/registry.c ../src/crypto/teap_policy.c ../src/crypto/pair.c ../src/crypto/cak.c ../src/crypto/cak_wire.c ../src/crypto/cak_frame.c ../src/crypto/cak_peer.c ../src/crypto/generation.c ../src/crypto/cak_ipc.c
++CFLAGS += -DRLAB_CAK_IPC
+ ifeq ($(CONFIG_EAP_TEAP), dyn)
+ CFLAGS += -DEAP_TEAP_DYNAMIC
+ EAPDYN += eap_teap.so
+--- a/wpa_supplicant/wpas_kay.c
++++ b/wpa_supplicant/wpas_kay.c
+@@ -19,6 +19,11 @@
+ #include "config_ssid.h"
+ #include "driver_i.h"
+ #include "wpas_kay.h"
++#ifdef RLAB_CAK_IPC
++#include "crypto/cak_ipc.h"
++#include "crypto/generation.h"
++#include "utils/eloop.h"
++#endif
+ 
+ 
+ #define DEFAULT_KEY_LEN		16
+@@ -192,6 +197,135 @@
+ 	return wpa_drv_disable_transmit_sa(wpa_s, sa);
+ }
+ 
++
++#ifdef RLAB_CAK_IPC
++static struct {
++	struct wpa_supplicant *owner;
++	const char *path, *journal;
++	int listener, peer;
++	bool active;
++	uint8_t pair[EVIDENCE_ID];
++	struct mka_key_name ckn;
++} cak_listener = {.listener = -1, .peer = -1};
++
++static void rlab_cak_expire(void *ctx, void *unused);
++
++static void rlab_cak_revoke(void)
++{
++	eloop_cancel_timeout(rlab_cak_expire, NULL, NULL);
++	if (cak_listener.peer >= 0) {
++		eloop_unregister_read_sock(cak_listener.peer);
++		close(cak_listener.peer);
++		cak_listener.peer = -1;
++	}
++	if (cak_listener.active) {
++		struct ieee802_1x_kay *kay = cak_listener.owner->kay;
++		ieee802_1x_kay_mka_participate(kay, &cak_listener.ckn, false);
++		ieee802_1x_kay_delete_mka(kay, &cak_listener.ckn);
++		os_memset(&cak_listener.ckn, 0, sizeof(cak_listener.ckn));
++		cak_listener.active = false;
++		wpa_printf(MSG_INFO, "RLAB: Delivered MKA participant removed");
++	}
++}
++
++static void rlab_cak_expire(void *ctx, void *unused)
++{
++	(void)ctx;
++	(void)unused;
++	rlab_cak_revoke();
++}
++
++static void rlab_cak_read(int fd, void *ctx, void *unused)
++{
++	struct wpa_supplicant *wpa_s = ctx;
++	struct os_reltime now;
++	CakIpcLease lease = {0};
++	struct mka_key cak = {0};
++	(void)unused;
++
++	if (cak_listener.active || os_get_reltime(&now) ||
++	    cak_ipc_receive(fd, geteuid(), cak_listener.pair, NULL, 0, now.sec, 15, &lease) ||
++	    generation_accept(cak_listener.journal, lease.generation))
++		goto reject;
++	cak.len = sizeof(lease.material.cak);
++	os_memcpy(cak.key, lease.material.cak, cak.len);
++	cak_listener.ckn.len = sizeof(lease.material.ckn);
++	os_memcpy(cak_listener.ckn.name, lease.material.ckn, cak_listener.ckn.len);
++
++	if (!ieee802_1x_kay_create_mka(wpa_s->kay, &cak_listener.ckn, &cak,
++				       lease.expires - now.sec, PSK, false))
++		goto reject;
++	cak_listener.active = true;
++	eloop_cancel_timeout(rlab_cak_expire, NULL, NULL);
++	ieee802_1x_kay_mka_participate(wpa_s->kay, &cak_listener.ckn, true);
++	if (eloop_register_timeout(lease.expires - now.sec, 0, rlab_cak_expire, NULL, NULL))
++		goto reject;
++	wpa_printf(MSG_INFO, "RLAB: Delivered MKA participant active generation=%llu",
++		   (unsigned long long) lease.generation);
++	OPENSSL_cleanse(&cak, sizeof(cak));
++	cak_ipc_clear(&lease);
++	return;
++
++reject:
++	OPENSSL_cleanse(&cak, sizeof(cak));
++	cak_ipc_clear(&lease);
++	rlab_cak_revoke();
++}
++
++static void rlab_cak_accept(int fd, void *ctx, void *unused)
++{
++	int peer = cak_ipc_accept(fd);
++	(void)unused;
++	if (peer < 0)
++		return;
++	if (cak_listener.peer >= 0) {
++		close(peer);
++		return;
++	}
++	cak_listener.peer = peer;
++	if (eloop_register_read_sock(peer, rlab_cak_read, ctx, NULL) ||
++	    eloop_register_timeout(2, 0, rlab_cak_expire, NULL, NULL))
++		rlab_cak_revoke();
++}
++
++static int rlab_cak_open(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid)
++{
++	const char *path = getenv("RLAB_TEAP_CAK_LISTEN");
++	const char *pair = getenv("RLAB_TEAP_PHASE5_PAIR");
++	const char *journal = getenv("RLAB_TEAP_KAY_JOURNAL");
++	if (!path)
++		return 0;
++	if (cak_listener.owner || ssid->mka_psk_set || wpa_s->kay->policy != SHOULD_ENCRYPT ||
++	    !journal || !pair || os_strlen(pair) != 2 * EVIDENCE_ID ||
++	    hexstr2bin(pair, cak_listener.pair, sizeof(cak_listener.pair)))
++		return -1;
++	int fd = cak_ipc_listen(path);
++	if (fd < 0)
++		return -1;
++	if (eloop_register_read_sock(fd, rlab_cak_accept, wpa_s, NULL)) {
++		close(fd);
++		unlink(path);
++		return -1;
++	}
++	cak_listener.owner = wpa_s;
++	cak_listener.path = path;
++	cak_listener.journal = journal;
++	cak_listener.listener = fd;
++	return 0;
++}
++
++static void rlab_cak_close(struct wpa_supplicant *wpa_s)
++{
++	if (cak_listener.owner != wpa_s)
++		return;
++	rlab_cak_revoke();
++	eloop_unregister_read_sock(cak_listener.listener);
++	close(cak_listener.listener);
++	unlink(cak_listener.path);
++	cak_listener.listener = -1;
++	cak_listener.owner = NULL;
++}
++#endif
+ 
+ int ieee802_1x_alloc_kay_sm(struct wpa_supplicant *wpa_s, struct wpa_ssid *ssid)
+ {
+@@ -256,6 +390,12 @@
+ 		return -1;
+ 
+ 	wpa_s->kay = res;
++#ifdef RLAB_CAK_IPC
++	if (rlab_cak_open(wpa_s, ssid)) {
++		ieee802_1x_dealloc_kay_sm(wpa_s);
++		return -1;
++	}
++#endif
+ 
+ 	return 0;
+ }
+@@ -266,6 +406,9 @@
+ 	if (!wpa_s->kay)
+ 		return;
+ 
++#ifdef RLAB_CAK_IPC
++	rlab_cak_close(wpa_s);
++#endif
+ 	ieee802_1x_kay_deinit(wpa_s->kay);
+ 	wpa_s->kay = NULL;
+ }

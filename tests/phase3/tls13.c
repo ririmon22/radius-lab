@@ -3,6 +3,9 @@
 #include "teap_experimental.h"
 #include "registry.h"
 #include "cak_peer.h"
+#include "cak_ipc.h"
+#include <sys/socket.h>
+#include <unistd.h>
 #include "generation.h"
 #include "rendezvous.h"
 #include "pair_exchange.h"
@@ -186,6 +189,23 @@ static void paired_delivery(SSL *clients[2], SSL *servers[2], const char *journa
         CakPeerPending restarted_peer = {0};
         assert(cak_peer_receive(&restarted_peer, peer_journals[side], received, length,
                                  wait.pair, peer_sessions[side], 8, 2, 3) == -1);
+        int ipc[2];
+        assert(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, ipc));
+        CakIpcLease lease = {0};
+        uid_t uid = geteuid();
+        assert(cak_ipc_publish(ipc[0], uid, &pending[side], wait.pair, peer_sessions[side], 10) == -1);
+        assert(cak_ipc_publish(ipc[0], uid, &pending[side], wait.pair, peer_sessions[1 - side], 3) == -1);
+        assert(!cak_ipc_publish(ipc[0], uid, &pending[side], wait.pair, peer_sessions[side], 3));
+        assert(cak_ipc_receive(ipc[1], uid ^ 1, wait.pair, peer_sessions[side], 0, 3, 8, &lease) == -1);
+        assert(cak_ipc_receive(ipc[1], uid, wait.pair, peer_sessions[side], 1, 3, 8, &lease) == -1);
+        assert(!cak_ipc_publish(ipc[0], uid, &pending[side], wait.pair, peer_sessions[side], 3));
+        assert(!cak_ipc_receive(ipc[1], uid, wait.pair, peer_sessions[side], 0, 3, 8, &lease));
+        assert(lease.generation == 1 && lease.expires == 10);
+        assert(!memcmp(&lease.material, &pending[side].material, sizeof(lease.material)));
+        cak_ipc_clear(&lease);
+        close(ipc[0]);
+        assert(cak_ipc_receive(ipc[1], uid, wait.pair, peer_sessions[side], 0, 3, 8, &lease) == -1);
+        close(ipc[1]);
         assert(SSL_write_ex(clients[side], ack, sizeof(ack), &written) && written == sizeof(ack));
         assert(SSL_read_ex(servers[side], received, sizeof(received), &length));
         assert(!cak_wire_ack(&wait.delivery, side, received, length, 3));
