@@ -1,0 +1,175 @@
+--- a/src/modules/rlm_eap/types/rlm_eap_teap/eap_teap.c
++++ b/src/modules/rlm_eap/types/rlm_eap_teap/eap_teap.c
+@@ -20,6 +20,8 @@
+ #include "rlab_teap13.h"
+ #include "teap_experimental.h"
+ #include "registry.h"
++#include "pair_exchange.h"
++#include <pthread.h>
+ #include <time.h>
+ #include "eap_teap_crypto.h"
+ #include <freeradius-devel/sha1.h>
+@@ -1766,14 +1768,25 @@
+ }
+ 
+ 
++static PairWorker rlab_pair;
++static uint8_t rlab_pair_certificates[2][EVIDENCE_DIGEST];
++static pthread_mutex_t rlab_pair_lock = PTHREAD_MUTEX_INITIALIZER;
++
+ struct rlab_evidence_session {
+ 	EvidenceRegistry registry;
+ 	const EvidenceRegistration *entry;
+ 	TeapEvidencePolicy policy;
++	PairExchange exchange;
++	bool second_binding_sent, final_received;
+ };
+ 
+ static int rlab_evidence_free(struct rlab_evidence_session *evidence)
+ {
++	if (evidence->exchange.registered && !evidence->final_received) {
++		pthread_mutex_lock(&rlab_pair_lock);
++		pair_exchange_cancel(&rlab_pair, &evidence->exchange);
++		pthread_mutex_unlock(&rlab_pair_lock);
++	}
+ 	evidence_registry_clear(&evidence->registry);
+ 	return 0;
+ }
+@@ -1830,8 +1843,70 @@
+ 	RINFO("Phase 4: Evidence accepted");
+ 	eap_teap_append_crypto_binding(request, tls_session);
+ 	eap_teap_append_result(request, tls_session, PW_CODE_ACCESS_ACCEPT);
+-	t->result_final = true;
+-	eap_teap_append_result(request, tls_session, PW_CODE_ACCESS_ACCEPT);
++	evidence->second_binding_sent = true;
++	if (!getenv("RLAB_TEAP_PHASE5_JOURNAL")) {
++		t->result_final = true;
++		eap_teap_append_result(request, tls_session, PW_CODE_ACCESS_ACCEPT);
++	}
++	tls_handshake_send(request, tls_session);
++	return PW_CODE_ACCESS_CHALLENGE;
++}
++
++static PW_CODE rlab_pair_message(REQUEST *request, eap_handler_t *handler,
++				 tls_session_t *tls_session, const uint8_t *data, size_t data_len)
++{
++	teap_tunnel_t *t = tls_session->opaque;
++	struct rlab_evidence_session *evidence = t->evidence;
++	const char *journal = getenv("RLAB_TEAP_PHASE5_JOURNAL");
++	struct timespec now;
++	uint8_t wire[CAK_FRAME_MAX], session[TEAP_ID], pair[EVIDENCE_ID];
++	size_t length = 0;
++	int result = -1;
++	uint8_t identifier = handler->eap_ds->response->id + 1;
++
++	if (!journal || clock_gettime(CLOCK_MONOTONIC, &now) ||
++	    evidence->registry.count != 2 ||
++	    !teap_evidence_allows_result(&evidence->policy, now.tv_sec))
++		return PW_CODE_ACCESS_REJECT;
++
++	/* The isolated profile has exactly one pair, in registry order. */
++	memcpy(pair, evidence->registry.entries[0].device, sizeof(pair));
++	pthread_mutex_lock(&rlab_pair_lock);
++	if (!rlab_pair.pair.present) {
++		memcpy(rlab_pair.pair.pair, pair, sizeof(pair));
++		for (unsigned side = 0; side < 2; ++side)
++			memcpy(rlab_pair_certificates[side], evidence->registry.entries[side].certificate_sha256,
++			       EVIDENCE_DIGEST);
++	}
++	if (!memcmp(rlab_pair.pair.pair, pair, sizeof(pair)) &&
++	    !memcmp(rlab_pair_certificates[0], evidence->registry.entries[0].certificate_sha256,
++		    EVIDENCE_DIGEST) &&
++	    !memcmp(rlab_pair_certificates[1], evidence->registry.entries[1].certificate_sha256,
++		    EVIDENCE_DIGEST)) {
++		if (!evidence->exchange.registered && !data && !teap13_id(tls_session->ssl, session)) {
++			unsigned side = evidence->entry == &evidence->registry.entries[1];
++			result = pair_exchange_begin(&rlab_pair, &evidence->exchange, journal, side,
++						     session, identifier, now.tv_sec,
++						     evidence->policy.challenge.expires, wire, &length);
++		} else if (evidence->exchange.registered && data) {
++			result = pair_exchange_receive(&rlab_pair, &evidence->exchange, data, data_len,
++						       identifier, now.tv_sec, wire, &length);
++		}
++	}
++	pthread_mutex_unlock(&rlab_pair_lock);
++
++	if (!result && length) {
++		eap_teap_tlv_append(request, tls_session, EAP_TEAP_TLV_EAP_PAYLOAD, true,
++				    length - 4, wire + 4);
++	} else if (!result && evidence->exchange.complete) {
++		t->result_final = true;
++		eap_teap_append_result(request, tls_session, PW_CODE_ACCESS_ACCEPT);
++	} else {
++		result = -1;
++	}
++	OPENSSL_cleanse(wire, sizeof(wire));
++	if (result)
++		return PW_CODE_ACCESS_REJECT;
+ 	tls_handshake_send(request, tls_session);
+ 	return PW_CODE_ACCESS_CHALLENGE;
+ }
+@@ -1961,6 +2036,39 @@
+ 			return PW_CODE_ACCESS_REJECT;
+ 		return rlab_evidence_start(request, eap_session, tls_session, evidence_path);
+ 	}
++	if (getenv("RLAB_TEAP_PHASE5_JOURNAL") && t->evidence &&
++	    t->evidence->second_binding_sent) {
++		struct rlab_evidence_session *ev = t->evidence;
++		if (!ev->exchange.registered) {
++			talloc_free(fake);
++			if (!gotcryptobinding || !gotintermedresult || gotresult)
++				return PW_CODE_ACCESS_REJECT;
++			return rlab_pair_message(request, eap_session, tls_session, NULL, 0);
++		}
++		if (!ev->exchange.complete || !t->result_final ||
++		    gotcryptobinding || gotintermedresult || !gotresult) {
++			talloc_free(fake);
++			return PW_CODE_ACCESS_REJECT;
++		}
++		struct timespec now;
++		PairProgress progress;
++		bool ready = false;
++		if (!clock_gettime(CLOCK_MONOTONIC, &now)) {
++			pthread_mutex_lock(&rlab_pair_lock);
++			if (!pair_worker_poll(&rlab_pair, now.tv_sec, &progress) &&
++			    progress == PAIR_RECEIVED &&
++			    !memcmp(rlab_pair.pair.sessions[ev->exchange.side], ev->exchange.session,
++				    EVIDENCE_SESSION))
++				ready = true;
++			pthread_mutex_unlock(&rlab_pair_lock);
++		}
++		talloc_free(fake);
++		if (!ready)
++			return PW_CODE_ACCESS_REJECT;
++		ev->final_received = true;
++		t->stage = COMPLETE;
++		return PW_CODE_ACCESS_ACCEPT;
++	}
+ 	if (evidence_path && gotresult) {
+ 		struct timespec now;
+ 		struct rlab_evidence_session *evidence = t->evidence;
+@@ -2048,8 +2156,12 @@
+ 	data = tls_session->clean_out.data;
+ 
+ 	t = (teap_tunnel_t *) tls_session->opaque;
+-	if (t->evidence && !t->result_final)
++	if (t->evidence && !t->evidence->second_binding_sent)
+ 		return rlab_evidence_receive(request, tls_session, data, data_len);
++	if (t->evidence && t->evidence->exchange.registered && !t->result_final)
++		return rlab_pair_message(request, eap_session, tls_session, data, data_len);
++	if (getenv("RLAB_TEAP_PHASE5_JOURNAL") && !getenv("RLAB_TEAP_EVIDENCE_SERVER"))
++		return PW_CODE_ACCESS_REJECT;
+ 
+ 	/*
+ 	 * When the inner EAP-Request/Identity cannt be coalesed with the TLS
+--- a/src/modules/rlm_eap/types/rlm_eap_teap/all.mk.in
++++ b/src/modules/rlm_eap/types/rlm_eap_teap/all.mk.in
+@@ -6,7 +6,7 @@
+ endif
+ endif
+ 
+-SOURCES		:= $(TARGETNAME).c eap_teap.c eap_teap_crypto.c rlab_teap13.c evidence.c exchange.c registry.c teap_policy.c
++SOURCES		:= $(TARGETNAME).c eap_teap.c eap_teap_crypto.c rlab_teap13.c evidence.c exchange.c registry.c teap_policy.c pair.c cak.c generation.c rendezvous.c cak_wire.c cak_frame.c pair_worker.c pair_exchange.c
+ 
+ SRC_INCDIRS	:= ../../ ../../libeap/
+ TGT_PREREQS	:= libfreeradius-eap.a

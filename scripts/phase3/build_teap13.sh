@@ -15,6 +15,7 @@ case "$role" in
         patch_name=wpa-2.12-teap13.patch
         target=src/crypto
         evidence_patch=wpa-2.12-evidence.patch
+        cak_patch=wpa-2.12-cak.patch
         if [[ $role == peer-prepared ]]; then
             prepared=1
             digest=${5:?SHA-256 of the prepared peer archive required}
@@ -28,6 +29,7 @@ case "$role" in
         patch_name=freeradius-3.2.11-teap13.patch
         target=src/modules/rlm_eap/types/rlm_eap_teap
         evidence_patch=freeradius-3.2.11-evidence.patch
+        cak_patch=freeradius-3.2.11-cak.patch
         ;;
     *) exit 2 ;;
 esac
@@ -42,12 +44,18 @@ if [[ $prepared == 0 ]]; then
             patch --batch --forward --fuzz=0 -p1 < "$repo/scripts/step07c/freeradius-3.2.11-$name.patch"
         done
     fi
-    if [[ ${RLAB_TEAP_PHASE4_BUILD:-0} == 1 ]]; then
+    if [[ ${RLAB_TEAP_PHASE4_BUILD:-0} == 1 || ${RLAB_TEAP_PHASE5_BUILD:-0} == 1 ]]; then
         patch --batch --forward --fuzz=0 -p1 < "$repo/patches/phase4/$evidence_patch"
         for name in evidence exchange registry teap_policy; do
             cp "$repo/src/attestation/$name.c" "$repo/src/attestation/$name.h" "$target/"
         done
         cp "$repo/src/attestation/teap_experimental.h" "$target/"
+    fi
+    if [[ ${RLAB_TEAP_PHASE5_BUILD:-0} == 1 ]]; then
+        patch --batch --forward --fuzz=0 -p1 < "$repo/patches/phase5/$cak_patch"
+        for name in pair cak generation cak_wire cak_frame cak_peer rendezvous pair_worker pair_exchange; do
+            cp "$repo/src/attestation/$name.c" "$repo/src/attestation/$name.h" "$target/"
+        done
     fi
     cp "$repo/src/teap/tls13.h" "$target/rlab_teap13.h"
     sed 's/"tls13.h"/"rlab_teap13.h"/' "$repo/src/teap/tls13.c" > "$target/rlab_teap13.c"

@@ -7,7 +7,7 @@ prefix=$(realpath "${2:?TEAP FreeRADIUS installation prefix required}")
 peer=$(realpath "${3:?TEAP eapol_test binary required}")
 work=$(realpath -m "${4:?new private trial directory required}")
 expected=${5:-accept}
-case "$expected" in accept|binding-reject|evidence-reject) ;; *) exit 2 ;; esac
+case "$expected" in accept|binding-reject|evidence-reject|phase5-unreceived) ;; *) exit 2 ;; esac
 export OPENSSL_CONF="$media/openssl-policy.cnf"
 mkdir -m 700 "$work"
 cp -a "$prefix/etc/raddb" "$work/raddb"
@@ -80,7 +80,7 @@ server teap-inner {
 }
 server check-peer {
  authorize {
-  if (&TLS-Client-Cert-Common-Name == "supplicant-a") {
+  if (&TLS-Client-Cert-Common-Name == "supplicant-a" || &TLS-Client-Cert-Common-Name == "supplicant-b") {
    update control {
     &Auth-Type := Accept
    }
@@ -125,6 +125,46 @@ for attempt in {1..40}; do
     sleep 0.1
 done
 grep -q 'Ready to process requests' "$work/server.log"
+if [[ -n ${RLAB_TEAP_PHASE5_JOURNAL:-} ]]; then
+    # Use separate endpoint credentials and separately provisioned generation files.
+    test -r "$media/peer-b.registry"
+    sed 's|/valid.pem|/valid-b.pem|g; s|/valid.key|/valid-b.key|g' "$work/peer.conf" > "$work/peer-b.conf"
+    run_endpoint() {
+        local side=$1 config=$2 registry=$3 mac=$4
+        env RLAB_TEAP_EVIDENCE_PEER="$media/$registry" \
+            RLAB_TEAP_PHASE5_PEER_JOURNAL="$work/generation-$side" \
+            "$peer" -c "$config" -a 127.0.0.1 -p 18130 -s "$secret" -M "$mac" -t 25 2>&1 |
+            awk '/^(SUCCESS|FAILURE|MPPE keys OK: [0-9]+  mismatch: [0-9]+)$/ ||
+                 /^RADIUS message: code=[23] \(Access-(Accept|Reject)\)/ ||
+                 /CTRL-EVENT-EAP-(SUCCESS|FAILURE)/ {print}' > "$work/peer-$side-summary.log"
+    }
+    printf '0\n' > "$work/generation-a"
+    printf '0\n' > "$work/generation-b"
+    if [[ $expected == phase5-unreceived ]]; then
+        printf '18446744073709551615\n' >> "$work/generation-b"
+    fi
+    run_endpoint a "$work/peer.conf" peer.registry 02:00:00:00:05:01 &
+    child_a=$!
+    run_endpoint b "$work/peer-b.conf" peer-b.registry 02:00:00:00:05:02 &
+    child_b=$!
+    status=0
+    wait "$child_a" || status=1
+    wait "$child_b" || status=1
+    for side in a b; do cat "$work/peer-$side-summary.log"; done
+    if [[ $expected == phase5-unreceived ]]; then
+        test "$status" -ne 0
+        ! grep -Eq '^SUCCESS$|^RADIUS message: code=2|CTRL-EVENT-EAP-SUCCESS' "$work"/peer-*-summary.log
+        grep -q '^RADIUS message: code=3 (Access-Reject)' "$work/peer-b-summary.log"
+        exit 0
+    fi
+    for side in a b; do
+        grep -qx SUCCESS "$work/peer-$side-summary.log" || status=1
+        grep -qx 'MPPE keys OK: 1  mismatch: 0' "$work/peer-$side-summary.log" || status=1
+        grep -q '^RADIUS message: code=2 (Access-Accept)' "$work/peer-$side-summary.log" || status=1
+        test "$(tail -1 "$work/generation-$side")" != 0 || status=1
+    done
+    exit "$status"
+fi
 # Persist only an allowlist of outcome lines. eapol_test debug can display protocol attributes.
 set +e
 "$peer" -c "$work/peer.conf" -a 127.0.0.1 -p 18130 -s "$secret" -t 12 2>&1 |

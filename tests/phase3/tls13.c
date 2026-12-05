@@ -1,9 +1,12 @@
+#define _POSIX_C_SOURCE 200809L
 #include "tls13.h"
 #include "teap_experimental.h"
 #include "registry.h"
 #include "cak_peer.h"
 #include "generation.h"
 #include "rendezvous.h"
+#include "pair_exchange.h"
+#include <time.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -209,6 +212,48 @@ static void paired_delivery(SSL *clients[2], SSL *servers[2], const char *journa
     assert(pair_rendezvous_progress(&restarted, 14) == PAIR_WAITING);
     assert(!memcmp(&restarted.delivery.material, &(CakMaterial){0}, sizeof(CakMaterial)));
     OPENSSL_cleanse(offer, sizeof(offer));
+
+    PairWorker worker = {.pair = {.pair = {5}}};
+    PairExchange flows[2] = {0};
+    uint8_t frame[CAK_FRAME_MAX], response[CAK_FRAME_MAX];
+    size_t framesize;
+    const uint8_t *value;
+    assert(!pair_exchange_begin(&worker, &flows[0], journal, 0, sessions[0],
+                                 10, 15, 25, frame, &framesize));
+    assert(!cak_frame_decode(frame, framesize, CAK_FRAME_WAIT, 10, &value));
+    assert(!pair_exchange_begin(&worker, &flows[1], journal, 1, sessions[1],
+                                 90, 15, 25, frame, &framesize));
+    PairProgress progress = PAIR_WAITING;
+    const struct timespec pause = {.tv_nsec = 1000000};
+    for (unsigned attempt = 0; progress == PAIR_WAITING && attempt < 2000; ++attempt) {
+        assert(!pair_worker_poll(&worker, 16, &progress));
+        if (progress == PAIR_WAITING)
+            nanosleep(&pause, NULL);
+    }
+    assert(progress == PAIR_OFFERING && worker.pair.delivery.receipt.generation == 3);
+    for (unsigned side = 0; side < 2; ++side) {
+        uint8_t id = flows[side].identifier;
+        size_t response_size = cak_frame_encode(response, CAK_FRAME_POLL, id, NULL, 0);
+        assert(!pair_exchange_receive(&worker, &flows[side], response, response_size, id + 1,
+                                       17, frame, &framesize));
+        assert(!cak_frame_decode(frame, framesize, CAK_FRAME_OFFER, id + 1, &value));
+        assert(cak_frame_decode(frame, framesize, CAK_FRAME_OFFER, id, &value) == -1);
+        assert(!cak_frame_decode(frame, framesize, CAK_FRAME_OFFER, id + 1, &value));
+        assert(!cak_wire_accept(value, CAK_OFFER_WIRE, worker.pair.pair, sessions[side], 2, 8,
+                                &material[side], &generation, &ttl, ack));
+        response_size = cak_frame_encode(response, CAK_FRAME_ACK, id + 1, ack, sizeof(ack));
+        assert(!pair_exchange_receive(&worker, &flows[side], response, response_size, id + 2,
+                                       17, frame, &framesize));
+        assert(flows[side].complete == (side == 1));
+        cak_material_clear(&material[side]);
+    }
+    size_t response_size = cak_frame_encode(response, CAK_FRAME_POLL, 12, NULL, 0);
+    assert(!pair_exchange_receive(&worker, &flows[0], response, response_size, 13,
+                                   17, frame, &framesize));
+    assert(flows[0].complete && framesize == 0);
+    pair_exchange_cancel(&worker, &flows[0]);
+    assert(!worker.pair.present);
+    OPENSSL_cleanse(frame, sizeof(frame));
 
     FILE *corrupt = fopen(journal, "a");
     assert(corrupt && fputc('3', corrupt) != EOF && !fclose(corrupt));

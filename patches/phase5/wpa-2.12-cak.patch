@@ -1,0 +1,221 @@
+--- a/src/eap_peer/eap_teap.c
++++ b/src/eap_peer/eap_teap.c
+@@ -17,6 +17,9 @@
+ #include "crypto/rlab_teap13.h"
+ #include "crypto/teap_experimental.h"
+ #include "crypto/registry.h"
++#include "crypto/cak_peer.h"
++#include "crypto/cak_frame.h"
++#include "utils/eloop.h"
+ 
+ SSL *rlab_teap_ssl(struct tls_connection *conn);
+ 
+@@ -57,6 +60,10 @@
+ 	int simck_idx;
+ 	bool binding_verified;
+ 	unsigned int evidence_round;
++	CakPeerPending cak_pending;
++	struct wpabuf *cak_request, *cak_response;
++	bool cak_defer, cak_ready;
++	uint64_t cak_poll_sent;
+ 	bool cmk_emsk_available;
+ 
+ 	struct wpabuf *pending_phase2_req;
+@@ -140,12 +147,38 @@
+ }
+ 
+ 
++static void cak_poll_ready(void *eloop_ctx, void *timeout_ctx)
++{
++	struct eap_teap_data *data = timeout_ctx;
++	data->cak_ready = true;
++	eap_notify_pending(eloop_ctx);
++}
++
++static void cak_pending_expire(void *eloop_ctx, void *timeout_ctx)
++{
++	(void)eloop_ctx;
++	struct eap_teap_data *data = timeout_ctx;
++	cak_peer_cancel(&data->cak_pending);
++}
++
++static void cak_poll_clear(struct eap_sm *sm, struct eap_teap_data *data)
++{
++	eloop_cancel_timeout(cak_pending_expire, sm, data);
++	eloop_cancel_timeout(cak_poll_ready, sm, data);
++	wpabuf_free(data->cak_request);
++	wpabuf_free(data->cak_response);
++	data->cak_request = NULL;
++	data->cak_response = NULL;
++	cak_peer_cancel(&data->cak_pending);
++}
++
+ static void eap_teap_deinit(struct eap_sm *sm, void *priv)
+ {
+ 	struct eap_teap_data *data = priv;
+ 
+ 	if (!data)
+ 		return;
++	cak_poll_clear(sm, data);
+ 	if (data->phase2_priv && data->phase2_method)
+ 		data->phase2_method->deinit(sm, data->phase2_priv);
+ 	eap_teap_clear(data);
+@@ -891,6 +924,41 @@
+ 	return response;
+ }
+ 
++static struct wpabuf * cak_exchange_peer(struct eap_sm *sm, struct eap_teap_data *data,
++					const struct wpabuf *message, uint8_t identifier,
++					const char *journal)
++{
++	const uint8_t *wire = wpabuf_head(message), *value;
++	size_t length = wpabuf_len(message);
++	uint8_t out[CAK_FRAME_MAX], pair[EVIDENCE_ID], session[TEAP_ID];
++	struct os_reltime now;
++	const char *pair_hex = getenv("RLAB_TEAP_PHASE5_PAIR");
++
++	if (!pair_hex || os_strlen(pair_hex) != 2 * EVIDENCE_ID ||
++	    hexstr2bin(pair_hex, pair, sizeof(pair)) ||
++	    data->evidence_round != 2 || !data->binding_verified || os_get_reltime(&now))
++		return NULL;
++	if (!cak_frame_decode(wire, length, CAK_FRAME_WAIT, identifier, &value)) {
++		data->cak_defer = true;
++		data->cak_poll_sent = now.sec;
++		length = cak_frame_encode(out, CAK_FRAME_POLL, identifier, NULL, 0);
++	} else if (!cak_frame_decode(wire, length, CAK_FRAME_OFFER, identifier, &value) &&
++		   data->cak_poll_sent && !teap13_id(rlab_teap_ssl(data->ssl.conn), session) &&
++		   !cak_peer_receive(&data->cak_pending, journal, value, CAK_OFFER_WIRE, pair,
++				     session, 15, data->cak_poll_sent, now.sec)) {
++		if (eloop_register_timeout(data->cak_pending.expires - now.sec, 0,
++					   cak_pending_expire, sm, data)) {
++			cak_peer_cancel(&data->cak_pending);
++			return NULL;
++		}
++		length = cak_frame_encode(out, CAK_FRAME_ACK, identifier, data->cak_pending.ack,
++					  CAK_ACK_WIRE);
++	} else {
++		return NULL;
++	}
++	return length ? wpabuf_alloc_copy(out, length) : NULL;
++}
++
+ static int eap_teap_process_decrypted(struct eap_sm *sm,
+ 				      struct eap_teap_data *data,
+ 				      struct eap_method_ret *ret,
+@@ -906,6 +974,19 @@
+ 
+ 	const char *evidence_path = getenv("RLAB_TEAP_EVIDENCE_PEER");
+ 	const u8 *wire = wpabuf_head(decrypted);
++	const char *cak_journal = getenv("RLAB_TEAP_PHASE5_PEER_JOURNAL");
++	if (cak_journal && wpabuf_len(decrypted) >= CAK_FRAME_HEADER &&
++	    wire[0] == 0x80 && wire[1] == 9 && wire[8] == 255 &&
++	    memcmp(wire + 9, "RLK5", 4) == 0) {
++		resp = cak_exchange_peer(sm, data, decrypted, identifier, cak_journal);
++		if (!resp) {
++			cak_peer_cancel(&data->cak_pending);
++			ret->methodState = METHOD_DONE;
++			ret->decision = DECISION_FAIL;
++			resp = eap_teap_tlv_result(TEAP_STATUS_FAILURE, 0);
++		}
++		goto send_resp;
++	}
+ 	if (evidence_path && wpabuf_len(decrypted) >= TEAP_EXPERIMENTAL_HEADER &&
+ 	    wire[0] == 0x80 && wire[1] == 9 && wire[8] == 255) {
+ 		resp = rlab_evidence_reply(data, decrypted, evidence_path);
+@@ -1053,11 +1134,17 @@
+ 
+ 
+ done:
++	if (cak_journal && tlv.result == TEAP_STATUS_SUCCESS) {
++		struct os_reltime now;
++		if (os_get_reltime(&now) || !cak_peer_live(&data->cak_pending, now.sec))
++			failed = 1;
++	}
+ 	if (tlv.result == TEAP_STATUS_SUCCESS &&
+ 	    (!data->binding_verified || !data->phase2_success ||
+ 	     (evidence_path && data->evidence_round != 2)))
+ 		failed = 1;
+ 	if (failed) {
++		cak_peer_cancel(&data->cak_pending);
+ 		data->success = 0;
+ 		data->binding_verified = false;
+ 		tmp = eap_teap_tlv_result(TEAP_STATUS_FAILURE, 0);
+@@ -1160,21 +1247,21 @@
+ 		return res;
+ 
+ continue_req:
+-	wpa_hexdump_buf(MSG_MSGDUMP, "EAP-TEAP: Decrypted Phase 2 TLV(s)",
+-			in_decrypted);
++	if (!getenv("RLAB_TEAP_PHASE5_PEER_JOURNAL"))
++		wpa_hexdump_buf(MSG_MSGDUMP, "EAP-TEAP: Decrypted Phase 2 TLV(s)", in_decrypted);
+ 
+ 	if (wpabuf_len(in_decrypted) < 4) {
+ 		wpa_printf(MSG_INFO,
+ 			   "EAP-TEAP: Too short Phase 2 TLV frame (len=%lu)",
+ 			   (unsigned long) wpabuf_len(in_decrypted));
+-		wpabuf_free(in_decrypted);
++		wpabuf_clear_free(in_decrypted);
+ 		return -1;
+ 	}
+ 
+ 	res = eap_teap_process_decrypted(sm, data, ret, identifier,
+ 					 in_decrypted, out_data);
+ 
+-	wpabuf_free(in_decrypted);
++	wpabuf_clear_free(in_decrypted);
+ 
+ 	return res;
+ }
+@@ -1383,6 +1470,18 @@
+ 
+ 	req = wpabuf_head(reqData);
+ 	id = req->identifier;
++	if (data->cak_request) {
++		if (wpabuf_cmp(data->cak_request, reqData) || !data->cak_ready) {
++			ret->ignore = true;
++			return NULL;
++		}
++		resp = data->cak_response;
++		data->cak_response = NULL;
++		wpabuf_free(data->cak_request);
++		data->cak_request = NULL;
++		data->cak_ready = false;
++		return resp;
++	}
+ 
+ 	if (flags & EAP_TLS_FLAGS_START) {
+ 		if (eap_teap_process_start(sm, data, flags, pos, left) < 0)
+@@ -1510,6 +1609,22 @@
+ 	    (flags & EAP_TLS_FLAGS_START) && wpabuf_len(resp) >= 6)
+ 		resp = eap_teap_add_stub_outer_tlvs(data, resp);
+ #endif /* CONFIG_TESTING_OPTIONS */
++
++	if (data->cak_defer && resp) {
++		data->cak_defer = false;
++		data->cak_ready = false;
++		data->cak_request = wpabuf_dup(reqData);
++		data->cak_response = resp;
++		if (!data->cak_request ||
++		    eloop_register_timeout(0, 200000, cak_poll_ready, sm, data)) {
++			cak_poll_clear(sm, data);
++			ret->methodState = METHOD_DONE;
++			ret->decision = DECISION_FAIL;
++			return NULL;
++		}
++		ret->ignore = true;
++		return NULL;
++	}
+ 
+ 	return resp;
+ }
+--- a/wpa_supplicant/Makefile
++++ b/wpa_supplicant/Makefile
+@@ -802,7 +802,7 @@
+ ifdef CONFIG_EAP_TEAP
+ # EAP-TEAP
+ SRC_EAP_TEAP = ../src/eap_peer/eap_teap.c
+-SRC_EAP_TEAP += ../src/eap_common/eap_teap_common.c ../src/crypto/rlab_teap13.c ../src/crypto/evidence.c ../src/crypto/exchange.c ../src/crypto/registry.c ../src/crypto/teap_policy.c
++SRC_EAP_TEAP += ../src/eap_common/eap_teap_common.c ../src/crypto/rlab_teap13.c ../src/crypto/evidence.c ../src/crypto/exchange.c ../src/crypto/registry.c ../src/crypto/teap_policy.c ../src/crypto/pair.c ../src/crypto/cak.c ../src/crypto/cak_wire.c ../src/crypto/cak_frame.c ../src/crypto/cak_peer.c ../src/crypto/generation.c
+ ifeq ($(CONFIG_EAP_TEAP), dyn)
+ CFLAGS += -DEAP_TEAP_DYNAMIC
+ EAPDYN += eap_teap.so

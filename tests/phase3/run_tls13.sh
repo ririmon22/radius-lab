@@ -13,7 +13,7 @@ openssl x509 -req -in "$work/leaf.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" 
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags openssl) -Isrc/teap -Isrc/attestation \
     src/teap/tls13.c src/attestation/evidence.c src/attestation/exchange.c \
     src/attestation/teap_policy.c src/attestation/registry.c src/attestation/pair.c src/attestation/cak.c \
-    src/attestation/{generation,rendezvous,cak_wire,cak_peer}.c tests/phase3/tls13.c $(pkg-config --libs openssl) -o "$work/tls13"
+    src/attestation/{generation,rendezvous,cak_wire,cak_peer,cak_frame,pair_worker,pair_exchange}.c tests/phase3/tls13.c $(pkg-config --libs openssl) -pthread -o "$work/tls13"
 printf '0\n' > "$work/generations"
 printf '0\n' > "$work/peer-a"
 printf '0\n' > "$work/peer-b"

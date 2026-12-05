@@ -19,6 +19,9 @@ typedef struct {
 
 /* Calls are serialized by the owner. Side and pair are from authenticated
  * registration, and the caller schedules bounded polling and expiry. */
+int pair_rendezvous_record(PairRendezvous *wait, unsigned side,
+                           const uint8_t session[EVIDENCE_SESSION], uint64_t now, uint64_t expires);
+int pair_rendezvous_stage(PairRendezvous *wait, uint64_t generation, uint64_t now);
 int pair_rendezvous_join(PairRendezvous *wait, const char *journal, unsigned side,
                          const uint8_t session[EVIDENCE_SESSION], uint64_t now,
                          uint64_t expires);
