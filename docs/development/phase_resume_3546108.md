@@ -59,3 +59,5 @@ wpa_supplicant 2.12とFreeRADIUS 3.2.11のTEAPにTLS 1.3の鍵導出を接続し
 Phase 4は、版付きのChallenge／Responseと、TLSから独立に取得したSession-Idを使う署名済みEvidenceの受理・拒否を単体およびOpenSSL相互TLS上で確認した。再開地点は、独自レコードの搬送方式を固定した上で、両OSSのCrypto-Bindingから最終Resultまでの状態機械へ接続するところ。[Phase 4実装状況](phase4_evidence_exchange.md)
 
 2026-12-05は失効情報を更新し、修正版で `teapdec05good`／`teapdec05bad` が合格した。元のISOへの復元と専用プロセスの終了を確認。Phase 4はVendor-Specific TLVと評価完了を判定する共通APIの相互TLS試験まで進んだ。次は両OSSへの接続と4VM実測。詳細は[Phase 3](phase3_teap13_integration.md)と[Phase 4](phase4_evidence_exchange.md)。
+
+PEN未割当でも進める隔離方式として実験EAP Type 255を選定し、OpenSSL相互TLSでフレーミングと評価判定を確認した。配備用Vendor-Specific TLVの設定APIは維持。次は固定版両OSSの内側方式の状態機械、登録情報と最終Resultゲートへの接続。 [Phase 4の実装・残件](phase4_evidence_exchange.md)

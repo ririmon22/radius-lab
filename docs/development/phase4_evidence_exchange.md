@@ -24,3 +24,11 @@ BIOペアを使った相互認証済みOpenSSL TLS 1.3で、両側が別々に�
 受信側・送信側の両APIは内側認証とCrypto-Bindingの成立を要求する。サーバー側はセッションごとに一度だけChallengeを発行し、受理前、検証失敗後、期限切れ後は最終Resultを許可しない。OpenSSL相互TLSのメモリー内試験で、正常時だけの許可、正しく署名された異なる測定値、PEN不一致、長さ不正、結合未確認、期限切れの拒否を確認した。試験の数値はメモリー内でのみ使用し、実配備用のPENは未確定。
 
 次の接続箇所はFreeRADIUSのIntermediate-ResultとCrypto-Binding応答の検証後、およびSupplicantの保護済みTEAPデータの処理。サーバーは検証済みの結果だけで保護された最終Resultに進み、Supplicantは設定されたPENとセッション内の順序を検査する。両OSSの接続、4VMでの両端合格・片側拒否、Phase 5の実行は残件。
+
+## PENを必要としない隔離プロファイル
+
+プロジェクト資料・設定から使用権を確認できるPENは見つからなかった。Vendor-Specific TLVの既存設定APIを維持し、配備には使用権のあるPENを外部設定する。例示用32473を送信せず、他組織の番号を流用しない。配備者に利用可能なPENがなければ、IANAへの申請が必要。今回の隔離環境では申請せず、実験用EAP Type 255をTEAPのEAP-Payloadとして運ぶ方式を採用する。Type 255は同じ実験プロファイルの両端に限定し、標準実装との相互運用性は保証しない。 [RFC 9930 §4.2.8](https://www.rfc-editor.org/rfc/rfc9930.html#section-4.2.8) · [RFC 9371 §2.1](https://www.rfc-editor.org/rfc/rfc9371.html#section-2.1) · [RFC 5612](https://www.rfc-editor.org/rfc/rfc5612.html) · [RFC 3748 §5.8](https://www.rfc-editor.org/rfc/rfc3748.html#section-5.8)
+
+実験フレームはTEAP必須EAP-Payload TLV、EAP Request／Response、Type 255、4 octetの実験識別子、既存の版付きEvidenceレコードで構成する。TLV長とEAP長、識別子、種別を照合する。既存PENの経路とは同じ評価状態と期限判定を再利用するが、応答の搬送方式を途中で変更すれば拒否する。OpenSSL相互TLS上で正常測定値の合格、正しく署名された不一致測定値の拒否、EAP長不正とIdentifier不一致の拒否を確認した。
+
+固定版での次の接続箇所はFreeRADIUS 3.2.11の `eap_teap_process_tlvs()` のIntermediate-Result・Crypto-Binding応答検証後と、wpa_supplicant 2.12の `eap_teap_process_phase2()` におけるEAP-Payload処理。先に既存内側方式のIntermediate-Resultと結合を完了し、実験交換に移る。追加内側方式として扱う場合の無鍵ポリシー、鍵履歴と追加のIntermediate-Result／Crypto-Bindingの接続が残る。応答再送にはSupplicantの外側EAPキャッシュの `lastRespData` を使用し、上位でChallengeを再発行しない。RADIUS側の再送と新規パケットの識別、登録証明書と公開鍵・Reference Valueの対応、両OSSでの最終Resultゲートは実装・実測が残る。4VMの評価経路とPhase 5は未実施。

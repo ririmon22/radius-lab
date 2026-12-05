@@ -30,10 +30,10 @@ Phase 02への移行条件は、STEP 17の理解度確認、合意済みの文�
 | Phase | 対象 | 着手・完了条件 | 状態 |
 |---|---|---|---|
 | 0 | 既存Level 0。IEEE 802.1X、RADIUS/UDP、EAP-TLS 1.3、相互X.509、接続ポリシー、許可・拒否、状態管理 | STEP 12でPhase 0を評価し、次Phaseは明示承認後 | 07-C・08・09条件付き合格。FreeRADIUS 3.2.11＋限定改修を仮採用。Linux Bridge＋nftablesのC実装をSTEP 10条件付き合格。STEP 11条件付き終了。STEP 12評価作成、Phase 0完了承認・Phase 1移行保留 |
-| 1 | A・B間MKA。事前共有CAK／CKN、Peer検出、Key Server選出、ICK／KEK導出、SAK配送、SA設定 | Phase 0レビュー後。認証用EAPOLとの共存を確認 | 未実施 |
-| 2 | Linux Kernel MACsec。A・Bで終端、Switchは暗号文を透過転送 | Phase 1のMKAが成立。双方向通信、SAK更新、リプレイ防止、平文の遮断を確認 | 未実施 |
+| 1 | A・B間MKA。事前共有CAK／CKN、Peer検出、Key Server選出、ICK／KEK導出、SAK配送、SA設定 | Phase 0レビュー後。認証用EAPOLとの共存を確認 | 実装済み。事前共有CAK／CKNによる別VM間MKAと有線EAPの共存を4VMで実測。鍵不一致、タイムアウト、アクセス断後の再同期は正式検証の残件。[実測](docs/development/phase1_2_protected_trials.md) |
+| 2 | Linux Kernel MACsec。A・Bで終端、Switchは暗号文を透過転送 | Phase 1のMKAが成立。双方向通信、SAK更新、リプレイ防止、平文の遮断を確認 | 実装済み。双方向ping・UDP、暗号化フレーム、平文遮断、試験用SAK切替の通信継続を4VMで実測。通常更新とSV-05の完全性・リプレイ異常は正式検証の残件。[実測](docs/development/phase1_2_protected_trials.md) · [運用初期化](docs/development/phase2_operational_init.md) |
 | 3 | TLSトンネル型EAP。TEAP等の固定ソースを比較し、追加メッセージとEAP結果の連携を設計 | Phase 2レビュー後。標準仕様と独自拡張を明示し、TLS 1.3構成を実測 | 固定版2.12／3.2.11と専用OpenSSLで修正版の4VM正常・代表異常が合格。断片・再送の網羅検証は残件。[実測状況](docs/development/phase3_teap13_integration.md) |
-| 4 | 最終EAP成功前のRemote Attestation。署名済み模擬EvidenceとReference Valueで評価 | Phase 3のトンネルと成功ゲートが成立。不合格・判定不能で接続を拒否 | レコード処理、Vendor-Specific TLV、評価判定をOpenSSL相互TLS上で確認。両OSSへの接続と4VM評価は残件。[実装状況](docs/development/phase4_evidence_exchange.md) |
+| 4 | 最終EAP成功前のRemote Attestation。署名済み模擬EvidenceとReference Valueで評価 | Phase 3のトンネルと成功ゲートが成立。不合格・判定不能で接続を拒否 | レコード処理、Vendor-Specific TLV、隔離用の実験EAP Type 255フレーム、評価判定をOpenSSL相互TLS上で確認。両OSSへの接続と4VM評価は残件。[実装状況](docs/development/phase4_evidence_exchange.md) |
 | 5 | 健全性評価済みA・Bへの共通CAK／CKN配送とMKAへの登録 | Phase 1〜4の結果を再利用。受領確認、鍵更新・破棄、旧鍵・片側更新時の遮断を確認 | 未実施 |
 | 6 | I-O DATA BSH-G08MBを第一候補とした実機統合 | 認証、各EAP方式、MKA転送、MACsec転送、ポート制御の同時成立を実機で確認 | 未実施 |
 
