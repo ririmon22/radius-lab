@@ -74,3 +74,14 @@ A/Bは元の資格情報入りISOを復元し、RADIUSゲストのUTC時刻と�
 - `teapr3reject02` は合格。Aの改変、RADIUSのAccess-Reject、Aの最終EAP-Failure、hostapdの拒否を再確認した。直後はBが認証・認可済みでも、A/B両方向のpingは終了1。65秒後もAのEAP-Successはなく、Switchは `accepted_a=0`、`transfer=closed`、`lease_ms=0` で、双方向とも終了1。65秒後にはBの認可も解除されていた。証跡は `phase3-wired-teapr3reject02.json`。
 
 Phase 3の今回の機能試験は合格。断片化したOuter TLV、再送・順序異常の網羅的な検証は引き続き未実施。全試行で後処理完了が記録され、各VMで既設ISOの読取専用マウントに戻った。試験用プロセスと `br-rlab10` の残存なしを確認した。後処理の証跡は `resume-r3-clean-{a,b,switch,radius}.json`。
+
+## 2026-12-05の再実測
+
+QMPで4VMとA/Bの既設資格情報ISOを確認。RADIUSのUTC 13:00:56時点でOCSP応答とCRLが期限切れだった。同じ試験CA・サーバー証明書と既存失効台帳から両方を更新し、署名検証後に別の読取専用ISOで搬入した。OCSPの有効期限は12月6日13:01:18 UTC、CRLは12月7日13:02:08 UTC。TLS、CRL、OCSPの要求は維持した。
+
+| 試行ID | 結果 | 証跡 |
+|---|---|---|
+| `teapdec05good` | 合格。A/BのTLS 1.3 TEAPと内側EAP-TLSから、Crypto-Binding・保護されたResultを要求する検証済みのコード経路を経て最終EAP成功。hostapdで両端認証、片側では閉鎖、双方認可後に転送適用。A/Bのpingは初期1/1、開通0/0、Logoff後1/1。 | `phase3-wired-teapdec05good.json` |
+| `teapdec05bad` | 合格。Aの注入マーカー、RADIUSのAccess-Reject、Aの最終EAP-Failure、hostapdのA拒否を照合。Bのみ認可時は転送閉鎖でping 1/1。65秒後もAに最終成功がなく、`accepted_a=0`、`transfer=closed`、`lease_ms=0` とping 1/1を確認。 | `phase3-wired-teapdec05bad.json` |
+
+両試行の後処理は完了。全ゲストの元のISOが `/mnt/step07c` に読取専用でマウントされ、試験プロセスと `br-rlab10` の残存なしを確認した。RADIUSに戻した元のISOの失効情報は期限切れ。続く試験では中断状態や次回のUTCを確認し、更新済み媒体を再使用または更新する。後処理証跡は `dec05-clean-{a,b,switch,radius}.json`。
