@@ -54,3 +54,5 @@ Phase 02への移行条件は、STEP 17の理解度確認、合意済みの文�
 [STEP 11統合検証と試験ID別の実績](docs/development/level0_step11_integration.md)
 
 [STEP 12 Phase 0最終評価](docs/development/level0_step12_final_evaluation.md)
+
+Phase 5の接続中再確認は状態管理の単体確認まで完了。TEAP接続、認証済み許可通知、4VMの遮断・再開試験は継続事項。詳細は [作業記録](docs/development/phase5_periodic_recheck.md) を参照。

@@ -73,3 +73,5 @@ Phase 3の形式候補は版・型・識別子・長さを持つ境界付きメ�
 - **Phase 6。** BSH-G08MBの公式資料には802.1XとEAPOL透過が記載される一方、マニュアルはEAPOL透過の動作を802.1X無効時と注記する。認証ポート上でのMKA共存は重要な未確認事項。型番・ファームウェア別に標準機能の範囲で試験し、成立しない場合は製品候補または責務配置の見直しをレビューする。独自ファームウェアを前提としない。 [I-O DATA仕様](https://www.iodata.jp/product/lan/switch/bsh-gmb/spec.htm) · [I-O DATAマニュアル](https://www.iodata.jp/lib/manual/bsh-gxxm/index.html)
 
 [要求](../02_system_requirements/requirements.md) · [ロードマップ](../../ROADMAP.md) · [検証計画](e2e_verification_plan.md)
+
+接続中の再確認の要件・実装境界・試験状況は [Phase 5 接続中の再確認](phase5_periodic_recheck.md) を参照。

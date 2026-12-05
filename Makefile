@@ -39,9 +39,16 @@ $(BUILD)/unit: $(APP) src/switch/policy.c src/switch/observer.c src/switch/nas.c
 $(BUILD)/link_events: src/switch/links.c tests/step10/link_events.c src/switch/datapath.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(NET_CPP) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c,$^) $(NET_LIB) -o $@
 
-test: $(BUILD)/unit $(BUILD)/link_events
+test: $(BUILD)/unit $(BUILD)/link_events test-recheck
 	$(BUILD)/unit
 	$(BUILD)/link_events
 
 $(BUILD)/kernel_lease: $(APP) src/switch/datapath_nft.c src/switch/links.c tests/step10/kernel_lease.c $(wildcard src/common/*.h src/switch/*.h) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(NET_CPP) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c,$^) $(NET_LIB) -o $@
+
+$(BUILD)/recheck: src/radius/recheck.c src/radius/recheck.h tests/phase5/recheck.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c,$^) -o $@
+
+.PHONY: test-recheck
+test-recheck: $(BUILD)/recheck
+	$(BUILD)/recheck
