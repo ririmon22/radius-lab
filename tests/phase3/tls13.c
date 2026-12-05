@@ -1,5 +1,5 @@
 #include "tls13.h"
-#include "teap_policy.h"
+#include "teap_experimental.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -94,6 +94,32 @@ static void mock_evidence_tunnel(SSL *client, SSL *server, const uint8_t ids[2][
                (reject ? -1 : 0));
         assert(teap_evidence_allows_result(&policy, 2) == !reject);
         assert(!teap_evidence_allows_result(&policy, 10));
+    }
+    for (unsigned reject = 0; reject <= 1; ++reject) {
+        TeapEvidencePolicy policy = {0};
+        uint8_t req[TEAP_EXPERIMENTAL_REQUEST], resp[TEAP_EXPERIMENTAL_REPLY_MAX];
+        uint8_t wire[TEAP_EXPERIMENTAL_REQUEST];
+        size_t length, written;
+        assert(!teap_experimental_begin(&policy, 71, true, true, device, ids[1], 1, 10, req));
+        assert(!teap_evidence_allows_result(&policy, 2));
+        assert(SSL_write_ex(server, req, sizeof(req), &written) && written == sizeof(req));
+        assert(SSL_read_ex(client, wire, sizeof(wire), &length));
+        wire[6] ^= 1;
+        assert(teap_experimental_reply(true, true, wire, length, device, ids[0],
+                                       reference, signer, resp, &written) == -1);
+        wire[6] ^= 1;
+        assert(!teap_experimental_reply(true, true, wire, length, device, ids[0],
+                                        reject ? bad_measurement : reference, signer, resp, &length));
+        assert(SSL_write_ex(client, resp, length, &written) && written == length);
+        assert(SSL_read_ex(server, wire, sizeof(wire), &length));
+        TeapEvidencePolicy mismatched = policy;
+        wire[5] ^= 1;
+        assert(teap_experimental_verify(&mismatched, wire, length, reference, public_key, 2) == -1);
+        assert(!teap_evidence_allows_result(&mismatched, 2));
+        wire[5] ^= 1;
+        assert(teap_experimental_verify(&policy, wire, length, reference, public_key, 2) ==
+               (reject ? -1 : 0));
+        assert(teap_evidence_allows_result(&policy, 2) == !reject);
     }
     EVP_PKEY_free(public_key);
     EVP_PKEY_free(signer);

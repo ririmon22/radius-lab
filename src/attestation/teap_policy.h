@@ -17,6 +17,7 @@ typedef struct {
     TeapEvidenceState state;
     EvidenceChallenge challenge;
     uint32_t enterprise;
+    uint8_t experimental_identifier;
 } TeapEvidencePolicy;
 
 /* One zero-initialized policy per TLS session. The caller supplies the
