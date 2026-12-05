@@ -48,3 +48,15 @@ Phase 5 serverビルドに `freeradius-3.2.11-recheck.patch` を追加した。�
 固定版Phase 5の既存ソースを専用一時ディレクトリへ複製し、パッチの差分を `--fuzz=0` で照合した。最初の再ビルドはホストに `talloc.h` がなく失敗した。保存済みの専用tallocヘッダ・ライブラリを指定して再構成し、`make -j4` で `recheck.c` のコンパイルとTEAPモジュールのリンクを確認した。ELFで `recheck_publish` の定義を確認し、`make test-recheck` も成功した。このビルド確認にはホスト配布のOpenSSLを使用した。運用ゲストの専用OpenSSL構成は変更していない。実行ホストに `/dev/kvm` は存在せず、今回の修正を使った実TEAPおよび4VM試験は未実施。
 
 専用一時prefixへのインストールも成功した。`radiusd -v` は 3.2.11。モジュール SHA-256 は `d0f058488ed7b3cc81918eb8102388cec31e2e246e41dd1feb2538cbd6c97031`。
+
+## 接続台帳とSwitchリースの共通部
+
+- `src/radius/recheck_ledger.*` はトンネルオブジェクトから独立した2端末分の台帳。呼出元が信頼できるNASから得た側・接続世代・試行番号で更新先を指定する。認証成功には登録済み証明書指紋とトンネルIDを要求し、Evidenceの反映には同じトンネルIDと試行を要求する。認証前の明示失敗は現行のNAS試行だけに適用できる。EAP Identityは入力に含まれない。
+- `src/switch/recheck_lease.*` は現在のペア・両端の接続世代・鍵世代と通知の連番を照合する。最大2秒の残時間をSwitch側の要求送信時刻に加え、応答遅延分だけ期限を短縮する。明示取消し後は同じ鍵世代での再許可を拒否する。リース内でも双方向SAの観測が古い、または鍵世代が違う場合はMKA制御だけを許可候補とする。
+- いずれも本番プロセスに未接続。通知の相手認証と再起動時の新規要求への応答結合はリース関数の呼出条件。台帳の入力はAuthenticatorが管理する試行だけに限定する。Evidence拒否による最終Access-Rejectを認証前失敗と分類しないよう、FreeRADIUSの独立判定とAuthenticatorの相関が必要。
+
+`tests/phase5/recheck_admission.c` で、初期閉鎖 → 両端成功 → 再確認中の継続 → 現行試行の認証失敗 → 取消し → 新鍵世代・SAで再開 → 通知更新なしで期限閉鎖、を仮想単調時計で確認した。別資格情報・別トンネル・旧試行・別接続世代・旧鍵世代も拒否した。既存専用依存を指定した `make all test` と、UndefinedBehaviorSanitizer付き `make test-recheck` は成功した。単体でのゲート判定であり、通知の配送、カーネル転送制御、SA撤去、実通信、遮断時間は未測定。
+
+実行環境ではQEMU 10.2.1をTCG・ディスクなしで起動し、QMPの `query-kvm` が `enabled=false` を返すところまで確認した。 `/dev/kvm` は存在せず、`unshare -Urn true` は `Operation not permitted` だった。ワークスペースと一時領域から既存4VMのqcow2を確認できず、ゲスト起動・時計調整は未実施。
+
+次は既存hostapd/NASのセッション監視へ試行の開始・明示失敗を接続し、FreeRADIUSの評価結果を台帳へ運ぶ。続いて、設定と周期処理、認証済み許可通知、SAの鮮度を検査する経路を実装して、Switchのnftablesリースへ適用する。RC-01〜07の実通信判定は継続事項とする。

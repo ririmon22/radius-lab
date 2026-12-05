@@ -50,5 +50,9 @@ $(BUILD)/recheck: src/radius/recheck.c src/radius/recheck.h tests/phase5/recheck
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c,$^) -o $@
 
 .PHONY: test-recheck
-test-recheck: $(BUILD)/recheck
+test-recheck: $(BUILD)/recheck $(BUILD)/recheck_admission
 	$(BUILD)/recheck
+	$(BUILD)/recheck_admission
+
+$(BUILD)/recheck_admission: src/radius/recheck.c src/radius/recheck_ledger.c src/switch/recheck_lease.c tests/phase5/recheck_admission.c $(wildcard src/radius/recheck*.h src/switch/recheck*.h) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) $(filter %.c,$^) -o $@

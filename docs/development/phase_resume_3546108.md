@@ -75,3 +75,5 @@ Phase 5の配送CAKを外側EAP成功後に専用IPCでKaYへ渡し、4VM正常 
 接続中の再確認の要件・実装境界・試験状況は [Phase 5 接続中の再確認](phase5_periodic_recheck.md) を参照。
 
 Phase 5再確認は、固定版FreeRADIUSの同一TEAP内で認証とEvidenceを独立記録するパッチをビルド済み。端末単位の台帳・期限タイマー・Switch通知への接続が残る。 [作業記録](phase5_periodic_recheck.md)
+
+接続台帳とSwitchリースの共通部を連結試験済み。Authenticator・FreeRADIUS・Switchの実プロセス接続と実通信が再開地点。 [作業記録](phase5_periodic_recheck.md)
